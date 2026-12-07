@@ -3,614 +3,230 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>The Last Guardian — Offline 3D Open-World Action RPG</title>
-  <link rel="stylesheet" href="./styles.css" />
+  <title>GOD OF ASH & FROST · Battleground Royale</title>
+  <link rel="stylesheet" href="styles.css" />
   <script type="importmap">
     {
       "imports": {
-        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"
       }
     }
   </script>
 </head>
 <body>
-  <div id="game-container"></div>
+  <div id="game-container">
+    <canvas id="game-canvas"></canvas>
 
-  <!-- Fullscreen Combat Overlays -->
-  <div id="hit-vignette" class="vignette"></div>
-  <div id="rage-vignette" class="vignette"></div>
-  <div id="parry-flash" class="vignette"></div>
-  <div id="rear-threat-indicator" class="rear-threat hidden" aria-hidden="true">⚠ ATTACK BEHIND!</div>
+    <!-- 3D Projected Overlays -->
+    <div id="enemy-bars" class="overlay-layer"></div>
+    <div id="callout-layer" class="overlay-layer"></div>
+    <div id="damage-vignette" class="damage-vignette"></div>
 
-  <!-- Career Achievement Unlock Toast -->
-  <div id="achievement-toast" class="achievement-toast hidden" aria-live="polite">
-    <div class="ach-badge">🏆</div>
-    <div class="ach-copy">
-      <div class="ach-tag">ACHIEVEMENT UNLOCKED</div>
-      <div id="ach-toast-title" class="ach-title">FIRST TITAN SLAIN</div>
-      <div id="ach-toast-desc" class="ach-desc">Defeat the Ignis Frost Titan</div>
-    </div>
-  </div>
-
-  <!-- Mobile Portrait Orientation Hint (Dismissible) -->
-  <div id="rotate-overlay" class="rotate-overlay hidden">
-    <div class="rotate-card">
-      <span class="rotate-icon">📱↻</span>
-      <div class="rotate-copy">
-        <strong>ROTATE PHONE TO LANDSCAPE</strong>
-        <span>For the best God of War dual-thumb combat experience</span>
-      </div>
-      <button id="btn-dismiss-rotate" class="secondary-btn small-btn" type="button">PLAY ANYWAY</button>
-    </div>
-  </div>
-
-  <!-- Projected 3D->2D Floating Enemy Bars & Combat Callouts -->
-  <div id="world-overlay"></div>
-  <div id="execute-prompt" class="execute-prompt hidden"><span class="ex-key">E</span> EXECUTE</div>
-  <button id="interact-prompt" class="interact-prompt hidden" type="button">[E] INTERACT</button>
-
-  <!-- Over-the-shoulder Aim Reticle -->
-  <div id="reticle" class="reticle hidden" aria-hidden="true">
-    <div class="reticle-ring"></div>
-    <div class="reticle-dot"></div>
-  </div>
-
-  <!-- Main Gameplay HUD -->
-  <div id="hud" class="hud hidden">
-    <!-- Top Left: Health, Rage, Axe state -->
-    <div class="hud-top-left">
-      <div class="status-panel">
-        <div class="bar-row">
-          <div class="bar-label">
-            <span>VITALITY</span>
-            <span id="hp-text">100 / 100</span>
-          </div>
-          <div class="bar-track hp-track">
-            <div id="hp-trail" class="bar-trail"></div>
-            <div id="hp-fill" class="bar-fill hp-fill"></div>
-          </div>
+    <!-- Active Match HUD (Free Fire / PUBG Clean Layout) -->
+    <div id="hud" class="hud hidden">
+      <!-- Top-Left: 76px Circular Mini-Map Radar + Alive/Kills -->
+      <div class="hud-top-left">
+        <div class="minimap-wrap">
+          <canvas id="minimap-canvas" width="152" height="152"></canvas>
+          <span class="compass-n">N</span>
         </div>
-
-        <div class="bar-row">
-          <div class="bar-label">
-            <span id="rage-label">SPARTAN RAGE</span>
-            <span id="rage-text">0%</span>
-          </div>
-          <div class="bar-track rage-track">
-            <div id="rage-fill" class="bar-fill rage-fill"></div>
-          </div>
-        </div>
-
-        <div class="status-chips">
-          <button id="axe-level-badge" class="chip chip-axe-lv" type="button" title="Cycle Unlocked Axes (3 / V)">LEVIATHAN AXE • LV.1</button>
-          <button id="weapon-chip" class="chip chip-weapon" type="button" title="Switch Weapon Stance (2 / C)">🪓 AXE [2/C]</button>
-          <div id="axe-chip" class="chip chip-axe">AXE READY [R]</div>
-          <div id="runic-chip" class="chip chip-runic ready">
-            <span id="runic-chip-fill" class="chip-fill"></span>
-            <span id="runic-chip-text" class="chip-label">RUNIC [1]</span>
-          </div>
-          <div id="summon-chip" class="chip chip-summon ready">
-            <span id="summon-chip-fill" class="chip-fill"></span>
-            <span id="summon-chip-text" class="chip-label">WOLF [4/Z]</span>
-          </div>
-          <div id="rage-chip" class="chip chip-rage hidden">RAGE READY [G]</div>
-          <div class="chip ember-pill" title="Ember Shards">✦ <span id="ember-count">0</span></div>
+        <div class="match-stats">
+          <div class="stat-pill"><span class="stat-label">ALIVE</span><strong id="alive-count">21</strong></div>
+          <div class="stat-pill kills"><span class="stat-label">KILLS</span><strong id="kills-count">0</strong></div>
         </div>
       </div>
 
-      <!-- Tactical Threat Mini-Radar -->
-      <div id="threat-radar" class="threat-radar" title="Tactical Threat Radar (Flashes when foes behind wind up)">
-        <canvas id="radar-canvas" width="88" height="88"></canvas>
-        <div class="radar-label">RADAR</div>
-      </div>
-    </div>
-
-    <!-- Top Center: Wave, Training Toolbar & Style Combo Ranker -->
-    <div class="hud-top-center">
-      <div class="wave-pill">
-        <span id="wave-label" class="wave-title">WAVE 1</span>
-        <span class="divider">•</span>
-        <span id="foes-label" class="foes-count">0 FOES</span>
-        <span class="divider mobile-only-inline">•</span>
-        <span class="wave-ember-inline mobile-only-inline" title="Ember Shards">✦ <span id="ember-count-mobile">0</span></span>
-      </div>
-
-      <!-- Training Arena Live Controls -->
-      <div id="training-bar" class="training-bar hidden">
-        <button id="btn-dummy-attack" class="train-btn" type="button">DUMMY ATK: OFF</button>
-        <button id="btn-training-fill" class="train-btn" type="button">FILL RAGE &amp; CD</button>
-        <button id="btn-training-exit" class="train-btn train-exit" type="button">MAIN MENU</button>
-      </div>
-
-      <div id="combo-badge" class="combo-badge hidden">
-        <div class="combo-rank-wrap">
-          <span id="combo-rank" class="combo-rank">D</span>
+      <!-- Top-Center: Final Circle Void King Boss Bar + Banners + Kill Feed -->
+      <div class="hud-top-center">
+        <div id="boss-hud" class="boss-hud hidden">
+          <div id="boss-name" class="boss-name">THE VOID KING</div>
+          <div class="boss-bar-track"><div id="boss-hp-fill" class="boss-bar-fill"></div></div>
         </div>
-        <div class="combo-details">
-          <div class="combo-top-line"><span id="combo-count">2</span> HITS · <span id="combo-title">SAVAGE</span></div>
-          <div class="combo-timer-track">
-            <div id="combo-timer-fill" class="combo-timer-fill"></div>
+        <div id="zone-warning" class="zone-warning hidden">⚠ OUTSIDE SAFE ZONE — MOVE INSIDE THE RING!</div>
+        <div id="center-banner" class="center-banner"></div>
+        <div id="kill-feed" class="kill-feed"></div>
+      </div>
+
+      <!-- Top-Right: ONLY Settings & GFX Toggle -->
+      <div class="hud-top-right">
+        <button id="btn-gfx" class="top-chip" type="button">GFX: HIGH</button>
+        <button id="btn-settings" class="top-chip" type="button">⚙ SETTINGS</button>
+      </div>
+
+      <!-- Center Dynamic Crosshair & Hit-Marker -->
+      <div id="crosshair" class="crosshair">
+        <span class="ch-line ch-top"></span>
+        <span class="ch-line ch-bottom"></span>
+        <span class="ch-line ch-left"></span>
+        <span class="ch-line ch-right"></span>
+        <span class="ch-dot"></span>
+      </div>
+      <div id="hit-marker" class="hit-marker">
+        <span class="hm-1"></span>
+        <span class="hm-2"></span>
+      </div>
+
+      <!-- Bottom-Left: Virtual Thumbstick + Auto-Sprint + Secondary Left Fire -->
+      <div class="hud-bottom-left">
+        <button id="btn-fire-left" class="fire-btn-left" type="button" aria-label="Left Fire">FIRE</button>
+        <div id="touch-joystick" class="joystick-zone">
+          <div id="sprint-lock-tag" class="sprint-lock-tag">⚡ SPRINT</div>
+          <div class="joystick-ring">
+            <div id="joystick-knob" class="joystick-knob"></div>
           </div>
         </div>
       </div>
-    </div>
 
-    <!-- Boss HUD (Visible during Mythic Boss Encounter) -->
-    <div id="boss-hud" class="boss-hud hidden">
-      <div class="boss-header">
-        <span id="boss-name" class="boss-name">IGNIS FROST TITAN</span>
-        <span id="boss-status-tag" class="boss-status-tag hidden">STAGGERED · 2x CRIT</span>
-      </div>
-      <div class="boss-hp-track">
-        <div id="boss-hp-trail" class="boss-hp-trail"></div>
-        <div id="boss-hp-fill" class="boss-hp-fill"></div>
-      </div>
-      <div class="boss-stun-track">
-        <div id="boss-stun-fill" class="boss-stun-fill"></div>
-      </div>
-    </div>
-
-    <!-- Top Right: Utilities (Mobile collapses cleanly to MENU/MAP + PAUSE) -->
-    <div class="hud-top-right">
-      <button id="btn-rpg-menu" class="icon-btn text-btn" title="World Map, Skills, Quests & Forge (M)">📜 MAP/RPG</button>
-      <button id="btn-forge-hud" class="icon-btn text-btn desktop-only-btn" title="Open Forge & Armory">⚒ FORGE</button>
-      <button id="btn-gfx" class="icon-btn text-btn desktop-only-btn" title="Graphics Quality (HIGH / FAST)">GFX: HIGH</button>
-      <button id="btn-mute" class="icon-btn desktop-only-btn" title="Toggle Sound" aria-label="Toggle Sound">🔊</button>
-      <button id="btn-touch-toggle" class="icon-btn text-btn desktop-only-btn" title="Toggle On-Screen Fight Buttons (FULL / MINIMAL)">UI: FULL</button>
-      <button id="btn-pause" class="icon-btn" title="Pause / Quick Menu (P / Esc)" aria-label="Pause Game">⏸</button>
-    </div>
-
-    <!-- Center Wave / Tip Banner -->
-    <div id="banner-toast" class="banner-toast hidden">
-      <div id="banner-title" class="banner-title">WAVE 1</div>
-      <div id="banner-sub" class="banner-sub">FIRE-FORGED RAIDERS APPROACH</div>
-    </div>
-
-    <!-- Pointer lock subtle hint on desktop -->
-    <div id="pointer-hint" class="pointer-hint hidden">
-      Click arena for mouse look (or drag) · Q / E to orbit · Use on-screen buttons anytime
-    </div>
-
-    <!-- Desktop Control Legend -->
-    <div id="desktop-legend" class="desktop-legend">
-      <div class="legend-header">
-        <span>CONTROLS</span>
-        <button id="btn-legend-toggle" class="legend-min-btn" title="Minimize Controls (H)">–</button>
-      </div>
-      <div id="legend-body" class="legend-body">
-        <div><kbd>W A S D</kbd> / <kbd>Arrows</kbd> Move</div>
-        <div><kbd>Mouse</kbd> / <kbd>Q E</kbd> Camera</div>
-        <div><kbd>2</kbd> / <kbd>C</kbd> Axe ⇄ Twin Blades</div>
-        <div><kbd>3</kbd> / <kbd>V</kbd> Cycle Unlocked Axes</div>
-        <div><kbd>4</kbd> / <kbd>Z</kbd> Summon Direwolf Spirit</div>
-        <div><kbd>LMB</kbd> Light Combo (3/4-Hit)</div>
-        <div><kbd>RMB</kbd> / <kbd>F</kbd> Heavy Cleave</div>
-        <div><kbd>R</kbd> Throw Axe / Chain Grapple</div>
-        <div><kbd>1</kbd> Runic Ground Slam</div>
-        <div><kbd>E</kbd> Execute Stunned Foe</div>
-        <div><kbd>Tab</kbd> / <kbd>MMB</kbd> Lock-On</div>
-        <div><kbd>Shift</kbd> Block · Tap to Parry</div>
-        <div><kbd>Space</kbd> Step-Dodge</div>
-        <div><kbd>G</kbd> Spartan Rage</div>
-        <div><kbd>P</kbd> Pause</div>
-      </div>
-    </div>
-
-    <!-- Hybrid On-Screen Fight Buttons & Virtual Joystick -->
-    <div id="touch-controls" class="touch-controls">
-      <!-- Right-side camera swipe zone (touch devices) -->
-      <div id="camera-touch-zone" class="camera-touch-zone" aria-label="Drag to rotate camera"></div>
-
-      <!-- Left Virtual Thumbstick -->
-      <div id="joystick-zone" class="joystick-zone">
-        <div id="joystick-base" class="joystick-base">
-          <div id="joystick-knob" class="joystick-knob"></div>
+      <!-- Bottom-Center: Armor, HP, Medkit & 3 Weapon Slot Cards -->
+      <div class="hud-bottom-center">
+        <div id="medkit-channel" class="medkit-channel hidden">
+          <span>HEALING...</span>
+          <div class="medkit-track"><div id="medkit-fill" class="medkit-fill"></div></div>
         </div>
-      </div>
 
-      <!-- Right Action Buttons Cluster (12 Mythic Combat Buttons) -->
-      <div class="touch-actions">
-        <button id="touch-weapon" class="t-btn t-weapon" data-action="weapon" type="button" title="Switch Frost Axe / Twin Blades (2 / C)">
-          <span class="t-icon" id="touch-weapon-icon">🔥</span>
-          <span class="t-text" id="touch-weapon-label">BLADES</span>
-        </button>
-        <button id="touch-next-axe" class="t-btn t-next-axe" data-action="nextAxe" type="button" title="Cycle Unlocked Axes (3 / V)">
-          <span class="t-icon">🔄</span>
-          <span class="t-text">NEXT AXE</span>
-        </button>
-        <button id="touch-summon" class="t-btn t-summon ready" data-action="summon" type="button" title="Summon Spectral Direwolf (4 / Z)">
-          <span class="t-cd-ring" id="touch-summon-fill"></span>
-          <span class="t-icon">🐺</span>
-          <span class="t-text" id="touch-summon-label">SUMMON</span>
-        </button>
-        <button id="touch-rage" class="t-btn t-rage" data-action="rage" type="button">
-          <span class="t-icon">🔥</span>
-          <span class="t-text">RAGE</span>
-        </button>
-        <button id="touch-execute" class="t-btn t-execute hidden" data-action="execute" type="button">
-          <span class="t-icon">💀</span>
-          <span class="t-text">EXECUTE</span>
-        </button>
-        <button id="touch-lock" class="t-btn t-lock" data-action="lock" type="button">
-          <span class="t-icon">🎯</span>
-          <span class="t-text">LOCK</span>
-        </button>
-        <button id="touch-runic" class="t-btn t-runic ready" data-action="runic" type="button">
-          <span class="t-cd-ring" id="touch-runic-fill"></span>
-          <span class="t-icon">❄️</span>
-          <span class="t-text" id="touch-runic-label">RUNIC</span>
-        </button>
-        <button id="touch-axe" class="t-btn t-axe" data-action="axe" type="button">
-          <span class="t-icon" id="touch-axe-icon">🪓</span>
-          <span class="t-text" id="touch-axe-label">THROW</span>
-        </button>
-        <button id="touch-heavy" class="t-btn t-heavy" data-action="heavy" type="button">
-          <span class="t-icon">⚡</span>
-          <span class="t-text">HEAVY</span>
-        </button>
-        <button id="touch-shield" class="t-btn t-shield" data-action="shield" type="button">
-          <span class="t-icon">🛡</span>
-          <span class="t-text">SHIELD</span>
-        </button>
-        <button id="touch-dodge" class="t-btn t-dodge" data-action="dodge" type="button">
-          <span class="t-cd-ring" id="touch-dodge-fill"></span>
-          <span class="t-icon">💨</span>
-          <span class="t-text">DODGE</span>
-        </button>
-        <button id="touch-light" class="t-btn t-light" data-action="light" type="button">
-          <span class="t-icon">⚔</span>
-          <span class="t-text">LIGHT ATK</span>
-        </button>
-      </div>
-    </div>
-  </div>
-
-  <!-- Start / Title Screen -->
-  <div id="start-screen" class="modal-backdrop">
-    <div class="modal-card start-card">
-      <div class="crest-line">OFFLINE 3D OPEN-WORLD ACTION RPG</div>
-      <h1 class="game-title">THE LAST GUARDIAN</h1>
-      <p class="subtitle">
-        Explore 5 corrupted realms, claim the 5 Divine Cores, master Sword, Axe, Twin Blades, Spirit Bow &amp; Elemental Magic, and confront The Void King.
-      </p>
-
-      <!-- Persistent Battle Records Badge -->
-      <div id="records-bar" class="records-bar">
-        <div class="rec-item"><span>BEST ENDLESS</span><strong id="rec-endless">WAVE 0</strong></div>
-        <div class="rec-item"><span>BOSS RUSH</span><strong id="rec-bossrush">--:--</strong></div>
-        <div class="rec-item"><span>HIGH SCORE</span><strong id="rec-score">0</strong></div>
-        <div class="rec-item"><span>TOTAL SLAIN</span><strong id="rec-kills">0</strong></div>
-      </div>
-
-      <!-- Difficulty Selector -->
-      <div class="selector-block">
-        <div class="selector-label">DIFFICULTY</div>
-        <div class="diff-row">
-          <button id="diff-mortal" class="diff-btn" data-diff="mortal" type="button">MORTAL</button>
-          <button id="diff-warrior" class="diff-btn active" data-diff="warrior" type="button">WARRIOR</button>
-          <button id="diff-god" class="diff-btn diff-god" data-diff="god" type="button">GOD OF WAR</button>
-        </div>
-      </div>
-
-      <!-- Playable Modes: Open-World Story + Bonus Arena Modes -->
-      <div class="selector-block">
-        <div class="selector-label">SELECT MODE</div>
-        <div class="mode-grid">
-          <button id="mode-rpg" class="mode-card active" data-mode="rpg" type="button">
-            <div class="mode-icon">🌍</div>
-            <div class="mode-name">OPEN-WORLD STORY</div>
-            <div class="mode-desc">5 Regions, 5 Divine Cores, Quests, Skill Tree &amp; Void King</div>
+        <div class="vitals-row">
+          <button id="btn-medkit" class="medkit-btn" type="button" title="Use Medkit [H]">
+            <span class="med-cross">+</span>
+            <span id="medkit-count" class="med-num">2</span>
           </button>
-          <button id="mode-campaign" class="mode-card" data-mode="campaign" type="button">
-            <div class="mode-icon">⚔️</div>
-            <div class="mode-name">ARENA CAMPAIGN</div>
-            <div class="mode-desc">3 Waves + Shrine Upgrades + Ignis Frost Titan</div>
-          </button>
-          <button id="mode-bossrush" class="mode-card" data-mode="bossrush" type="button">
-            <div class="mode-icon">👑</div>
-            <div class="mode-name">BOSS RUSH</div>
-            <div class="mode-desc">1v1 Gauntlet: Executioner, Valkyrie &amp; Titan</div>
-          </button>
-          <button id="mode-endless" class="mode-card" data-mode="endless" type="button">
-            <div class="mode-icon">♾️</div>
-            <div class="mode-name">ENDLESS SURVIVAL</div>
-            <div class="mode-desc">Infinite Waves + Mini-Boss Every 4th Wave</div>
-          </button>
-          <button id="mode-training" class="mode-card" data-mode="training" type="button">
-            <div class="mode-icon">🎯</div>
-            <div class="mode-name">TRAINING ARENA</div>
-            <div class="mode-desc">Immortal Dummy · Test All Weapons &amp; 5 Magics</div>
-          </button>
-        </div>
-      </div>
 
-      <div class="controls-summary compact-summary">
-        <div class="summary-col">
-          <h3>DESKTOP</h3>
-          <ul>
-            <li><strong>WASD/Arrows</strong> Move · <strong>Mouse/QE</strong> Aim · <strong>2/C</strong> Switch Blades/Axe</li>
-            <li><strong>LMB</strong> Combo · <strong>RMB/F</strong> Heavy · <strong>R</strong> Throw/Grapple · <strong>1</strong> Runic · <strong>Shift</strong> Parry</li>
-          </ul>
-        </div>
-        <div class="summary-col">
-          <h3>MOBILE MULTI-TOUCH</h3>
-          <ul>
-            <li><strong>Left Thumb</strong> Stick · <strong>Right Thumb</strong> Aim + Tactile Fight Pad</li>
-            <li>Tap <strong>BLADES/AXE</strong> to swap stance · Tap <strong>SHIELD</strong> on glow to Parry!</li>
-          </ul>
-        </div>
-      </div>
-
-      <div class="modal-actions">
-        <button id="btn-continue-rpg" class="primary-btn hidden" type="button">CONTINUE JOURNEY</button>
-        <button id="btn-start" class="primary-btn">NEW JOURNEY / PLAY</button>
-        <button id="btn-open-forge" class="secondary-btn forge-cta">⚒ FORGE &amp; ARMORY</button>
-        <button id="btn-start-touch" class="secondary-btn">PLAY (MINIMAL UI)</button>
-      </div>
-      <p id="file-warning" class="subtitle hidden" style="color:#ffd584;margin-top:12px;">
-        Opened via <code>file://</code> — ES modules require a local HTTP server (e.g., <code>python -m http.server 8080</code> or <code>npx serve</code>).
-      </p>
-    </div>
-  </div>
-
-  <!-- Pause Modal -->
-  <div id="pause-screen" class="modal-backdrop hidden">
-    <div class="modal-card">
-      <h2>PAUSED</h2>
-      <div class="pause-settings">
-        <label class="setting-row">
-          <span>Camera Sensitivity</span>
-          <input id="sensitivity-slider" type="range" min="0.4" max="2.2" step="0.1" value="1.0" />
-        </label>
-        <div class="setting-row">
-          <span>Sound Effects</span>
-          <button id="btn-pause-mute" class="secondary-btn small-btn">Sound: ON</button>
-        </div>
-        <div class="setting-row">
-          <span>Touch Controls Overlay</span>
-          <button id="btn-pause-touch" class="secondary-btn small-btn">Touch UI: AUTO</button>
-        </div>
-        <div class="setting-row">
-          <span>Graphics Mode</span>
-          <button id="btn-pause-gfx" class="secondary-btn small-btn">GFX: HIGH</button>
-        </div>
-        <div class="setting-row">
-          <span>Mobile Vibration Haptics</span>
-          <button id="btn-pause-haptics" class="secondary-btn small-btn">Haptics: ON</button>
-        </div>
-        <div id="pause-training-controls" class="setting-row hidden">
-          <span>Training Controls</span>
-          <div class="pause-train-btns">
-            <button id="btn-pause-dummy-attack" class="secondary-btn small-btn" type="button">Dummy Atk: OFF</button>
-            <button id="btn-pause-training-fill" class="secondary-btn small-btn" type="button">Fill Rage &amp; CD</button>
-          </div>
-        </div>
-      </div>
-      <div class="modal-actions">
-        <button id="btn-resume" class="primary-btn">RESUME FIGHT</button>
-        <button id="btn-pause-restart" class="secondary-btn">RESTART</button>
-        <button id="btn-pause-menu" class="secondary-btn">MAIN MENU</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- Game Over Modal -->
-  <div id="gameover-screen" class="modal-backdrop hidden">
-    <div class="modal-card gameover-card">
-      <div class="crest-line">FALLEN ON THE SUMMIT</div>
-      <h2>YOU WERE OVERWHELMED</h2>
-      <div class="stats-grid">
-        <div class="stat-box">
-          <div class="stat-val" id="stat-wave">1</div>
-          <div class="stat-lbl">WAVE REACHED</div>
-        </div>
-        <div class="stat-box">
-          <div class="stat-val" id="stat-kills">0</div>
-          <div class="stat-lbl">FOES SLAIN</div>
-        </div>
-        <div class="stat-box">
-          <div class="stat-val" id="stat-parries">0</div>
-          <div class="stat-lbl">PARRIES</div>
-        </div>
-        <div class="stat-box">
-          <div class="stat-val" id="stat-score">0</div>
-          <div class="stat-lbl">SCORE</div>
-        </div>
-      </div>
-      <div class="modal-actions">
-        <button id="btn-restart" class="primary-btn">FIGHT AGAIN</button>
-        <button id="btn-gameover-menu" class="secondary-btn">MAIN MENU</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- Between-Wave Upgrade Shrine Modal -->
-  <div id="shrine-screen" class="modal-backdrop hidden">
-    <div class="modal-card shrine-card">
-      <div class="crest-line">DWARVEN FORGE SHRINE</div>
-      <h2 id="shrine-title">WAVE 1 CLEARED</h2>
-      <div class="shrine-resources">
-        <span class="shrine-res">✦ EMBER SHARDS: <strong id="shrine-embers">0</strong></span>
-        <span class="shrine-res">♥ VITALITY: <strong id="shrine-hp">100 / 100</strong></span>
-      </div>
-      <div class="upgrade-grid">
-        <button id="up-sharpen" class="up-card" type="button">
-          <div class="up-top">
-            <span class="up-icon">🪓</span>
-            <span class="up-level">LV 0/5</span>
-          </div>
-          <div class="up-name">SHARPEN AXE</div>
-          <div class="up-desc">+20% Melee &amp; Throw Damage</div>
-          <div class="up-cost">✦ 8</div>
-        </button>
-        <button id="up-armor" class="up-card" type="button">
-          <div class="up-top">
-            <span class="up-icon">🛡</span>
-            <span class="up-level">LV 0/5</span>
-          </div>
-          <div class="up-name">DWARVEN ARMOR</div>
-          <div class="up-desc">+25 Max HP &amp; Instant Heal</div>
-          <div class="up-cost">✦ 8</div>
-        </button>
-        <button id="up-runic" class="up-card" type="button">
-          <div class="up-top">
-            <span class="up-icon">❄️</span>
-            <span class="up-level">LV 0/5</span>
-          </div>
-          <div class="up-name">RUNIC MASTERY</div>
-          <div class="up-desc">-20% Runic CD &amp; +25% Rage Gain</div>
-          <div class="up-cost">✦ 10</div>
-        </button>
-      </div>
-      <div class="modal-actions">
-        <button id="btn-shrine-forge" class="secondary-btn forge-cta">⚒ FORGE &amp; ARMORY</button>
-        <button id="btn-shrine-next" class="primary-btn">NEXT WAVE</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- Forge & Armory Modal (Axe Leveling, 4 Legendary Axes, 3 Armor Skins, Career Achievements) -->
-  <div id="forge-screen" class="modal-backdrop hidden">
-    <div class="modal-card forge-card">
-      <div class="crest-line">DWARVEN FORGE &amp; ARMORY</div>
-      <h2>FORGE &amp; ARSENAL</h2>
-      <div class="shrine-resources">
-        <span class="shrine-res">✦ EMBER BANK: <strong id="forge-embers">0</strong></span>
-        <span class="shrine-res">🪓 EQUIPPED: <strong id="forge-equipped-axe">LEVIATHAN AXE • LV.1</strong></span>
-      </div>
-
-      <!-- Axe Level Progression (Lv.1 -> Lv.5) -->
-      <div class="forge-section">
-        <div class="forge-sec-title">AXE TEMPERING (LV.1 → LV.5)</div>
-        <div class="axe-level-box">
-          <div class="axe-lv-info">
-            <div class="axe-lv-header">
-              <strong id="forge-axe-lv-label">AXE LEVEL 1 / 5</strong>
-              <span id="forge-axe-lv-stats">+0% DMG · BASE THROW · BASE STAGGER</span>
+          <div class="bars-col">
+            <div class="armor-bar-wrap">
+              <div id="armor-fill" class="armor-fill lv0"></div>
+              <span id="armor-tag" class="armor-tag">NO VEST</span>
             </div>
-            <div id="forge-axe-lv-visual" class="axe-lv-visual">
-              Next Upgrade: +18% Damage, +10% Throw Speed, +14% Stagger &amp; Golden Runic Engravings
+            <div class="hp-bar-wrap">
+              <div id="hp-fill" class="hp-fill"></div>
+              <span id="hp-text" class="hp-text">200 / 200</span>
             </div>
           </div>
-          <button id="btn-upgrade-axe-level" class="primary-btn small-btn" type="button">UPGRADE ✦ 25</button>
+        </div>
+
+        <div class="weapon-slots">
+          <button id="slot-1" class="weapon-card active" type="button">
+            <span class="slot-key">1</span>
+            <span class="slot-name">CROSSBOW</span>
+            <span id="slot-1-ammo" class="slot-sub">24 / 120</span>
+          </button>
+          <button id="slot-2" class="weapon-card" type="button">
+            <span class="slot-key">2</span>
+            <span class="slot-name">LEVIATHAN</span>
+            <span id="slot-2-sub" class="slot-sub">LV.1 READY</span>
+          </button>
+          <button id="slot-3" class="weapon-card" type="button">
+            <span class="slot-key">3</span>
+            <span class="slot-name">BLADES</span>
+            <span id="slot-3-sub" class="slot-sub">LV.1 4-HIT</span>
+          </button>
         </div>
       </div>
 
-      <!-- 4 Unlockable & Switchable Legendary Axes -->
-      <div class="forge-section">
-        <div class="forge-sec-title">LEGENDARY AXES (CYCLE MID-BATTLE WITH 3 / V)</div>
-        <div id="forge-axe-grid" class="forge-grid"></div>
-      </div>
-
-      <!-- 3 Hero Armor Skins -->
-      <div class="forge-section">
-        <div class="forge-sec-title">HERO ARMOR SKINS (LIVE 3D PREVIEW)</div>
-        <div id="forge-skin-grid" class="forge-grid forge-grid-3"></div>
-      </div>
-
-      <!-- Career Achievements -->
-      <div class="forge-section">
-        <div class="forge-sec-title">CAREER ACHIEVEMENTS (<span id="forge-ach-count">0/6</span>)</div>
-        <div id="forge-achievements-grid" class="ach-grid"></div>
-      </div>
-
-      <div class="modal-actions">
-        <button id="btn-forge-close" class="primary-btn">DONE · RETURN</button>
+      <!-- Bottom-Right: Free Fire / PUBG Tactile Action Arc -->
+      <div class="hud-bottom-right">
+        <div class="action-arc">
+          <button id="btn-aim" class="act-btn act-aim" type="button">AIM</button>
+          <button id="btn-jump" class="act-btn act-jump" type="button">JUMP</button>
+          <button id="btn-crouch" class="act-btn act-crouch" type="button">SLIDE</button>
+          <button id="btn-dodge" class="act-btn act-dodge" type="button">ROLL</button>
+          <button id="btn-reload" class="act-btn act-reload" type="button">
+            <span id="btn-reload-label">RELOAD</span>
+          </button>
+          <button id="btn-fire" class="act-btn act-fire" type="button">FIRE</button>
+        </div>
       </div>
     </div>
-  </div>
 
-  <!-- Compact Slide-Out RPG Drawer (World Map & Fast Travel, Skill Tree, Quests, Forge) -->
-  <div id="rpg-drawer" class="modal-backdrop hidden">
-    <div class="modal-card rpg-drawer-card">
-      <div class="crest-line">GUARDIAN CODEX</div>
-      <h2>WORLD MAP &amp; PROGRESSION</h2>
-      <div id="drawer-subtitle" class="drawer-subtitle">LV.1 · 0/5 CORES</div>
-      <div class="drawer-tab-row">
-        <button id="tab-map" class="diff-btn active" type="button">🌍 WORLD MAP</button>
-        <button id="tab-skills" class="diff-btn" type="button">✨ SKILLS &amp; MAGIC</button>
-        <button id="tab-quests" class="diff-btn" type="button">📜 QUESTS</button>
-        <button id="tab-forge" class="diff-btn" type="button">⚒ FORGE</button>
-      </div>
-      <div id="rpg-drawer-body" class="rpg-drawer-body"></div>
-      <div class="modal-actions">
-        <button id="btn-drawer-close" class="primary-btn" type="button">CLOSE</button>
+    <!-- Title Screen Overlay -->
+    <div id="title-overlay" class="modal-overlay">
+      <div class="title-card">
+        <div class="title-eyebrow">OPEN BATTLEGROUND · TPS ACTION ROYALE</div>
+        <h1 class="title-logo">GOD OF ASH &amp; FROST</h1>
+        <p class="title-desc">
+          Drop onto the sunlit island. Loot Armor &amp; Medkits, outshoot Raiders with your Spirit Crossbow, cleave with the Leviathan Axe &amp; Twin Blades, and face the Void King in the Final Circle.
+        </p>
+
+        <div class="skin-picker">
+          <button class="skin-chip active" data-skin="spartan" type="button">ASHEN SPARTAN</button>
+          <button class="skin-chip" data-skin="valkyrie" type="button">VALKYRIE GOLD</button>
+          <button class="skin-chip" data-skin="obsidian" type="button">OBSIDIAN DRAGON</button>
+        </div>
+
+        <button id="btn-start-match" class="primary-btn" type="button">DROP INTO BATTLE</button>
+
+        <div class="controls-hint">
+          <span><b>PC:</b> WASD · Shift Sprint · Space Jump · C Slide · LMB Fire · RMB Scope · R Reload/Axe · 1-3 Weapons · H Medkit</span>
+          <span><b>MOBILE:</b> Left Thumb Move (Push Up = Auto-Sprint) · Right Thumb Aim &amp; Action Buttons</span>
+        </div>
       </div>
     </div>
-  </div>
 
-  <!-- Scripted Cinematic Ending Overlay (Mask Shatter, Revelation, World Restored, Chilling Mirror Epilogue) -->
-  <div id="cutscene-overlay" class="cutscene-overlay hidden">
-    <div id="cutscene-mirror-stage" class="mirror-stage hidden">
-      <div class="mirror-frame">
-        <div class="mirror-glass">
-          <div class="mirror-face">
-            <div class="m-scar"></div>
-            <div class="m-eyes"><span class="m-eye"></span><span class="m-eye"></span></div>
-            <div class="m-mouth"></div>
-            <div class="m-beard"></div>
+    <!-- Pause / Settings Modal -->
+    <div id="pause-overlay" class="modal-overlay hidden">
+      <div class="settings-card">
+        <h2>MATCH SETTINGS</h2>
+        <div class="setting-row">
+          <label for="sens-slider">Camera Sensitivity <strong id="sens-value">1.0x</strong></label>
+          <input id="sens-slider" type="range" min="0.5" max="2.2" step="0.1" value="1.0" />
+        </div>
+        <div class="setting-row">
+          <span>Warrior Skin</span>
+          <div class="skin-picker compact">
+            <button class="skin-chip active" data-skin="spartan" type="button">SPARTAN</button>
+            <button class="skin-chip" data-skin="valkyrie" type="button">VALKYRIE</button>
+            <button class="skin-chip" data-skin="obsidian" type="button">OBSIDIAN</button>
           </div>
-          <div class="mirror-caption">THE REFLECTION</div>
+        </div>
+        <div class="settings-actions">
+          <button id="btn-mute" class="secondary-btn" type="button">SOUND: ON</button>
+          <button id="btn-restart" class="secondary-btn" type="button">RESTART MATCH</button>
+          <button id="btn-resume" class="primary-btn" type="button">RESUME</button>
         </div>
       </div>
     </div>
-    <div class="cutscene-bar">
-      <div id="cutscene-speaker" class="cutscene-speaker"></div>
-      <div id="cutscene-text" class="cutscene-text"></div>
-      <button id="btn-cutscene-next" class="secondary-btn small-btn" type="button">CONTINUE ▶</button>
-    </div>
-  </div>
 
-  <!-- Abrupt Cut-to-Black Ending Screen -->
-  <div id="ending-black-screen" class="ending-black-screen hidden">
-    <div class="ending-title">THE END — THE LAST GUARDIAN</div>
-    <p class="ending-sub">All five Divine Cores united. The Void was erased... or was it?</p>
-    <div class="modal-actions">
-      <button id="btn-ending-freeroam" class="primary-btn" type="button">CONTINUE FREE ROAM</button>
-      <button id="btn-ending-ngplus" class="secondary-btn forge-cta" type="button">START NEW GAME+</button>
+    <!-- Defeat Overlay -->
+    <div id="result-overlay" class="modal-overlay hidden">
+      <div class="settings-card">
+        <h2 id="result-title">ELIMINATED</h2>
+        <p id="result-subtitle" class="result-sub"></p>
+        <button id="btn-retry" class="primary-btn" type="button">PLAY AGAIN</button>
+      </div>
     </div>
-  </div>
 
-  <!-- Victory Modal (After Defeating Ignis Frost Titan) -->
-  <div id="victory-screen" class="modal-backdrop hidden">
-    <div class="modal-card victory-card">
-      <div class="crest-line" id="vic-crest">TITAN VANQUISHED</div>
-      <h2 id="vic-heading">VICTORY AT THE SUMMIT</h2>
-      <p class="subtitle" id="vic-subtitle">
-        You shattered the Ignis Frost Titan and claimed the Fire Temple peak.
-      </p>
-      <div class="stats-grid">
-        <div class="stat-box">
-          <div class="stat-val" id="vic-waves">3</div>
-          <div class="stat-lbl">WAVES CLEARED</div>
-        </div>
-        <div class="stat-box">
-          <div class="stat-val" id="vic-parries">0</div>
-          <div class="stat-lbl">PARRIES LANDED</div>
-        </div>
-        <div class="stat-box">
-          <div class="stat-val" id="vic-time">0:00</div>
-          <div class="stat-lbl">TIME TAKEN</div>
-        </div>
-        <div class="stat-box">
-          <div class="stat-val" id="vic-score">0</div>
-          <div class="stat-lbl">FINAL SCORE</div>
+    <!-- Final Boss Ending Cutscene Bar -->
+    <div id="ending-overlay" class="ending-overlay hidden">
+      <div class="ending-box">
+        <div id="ending-speaker" class="ending-speaker"></div>
+        <p id="ending-text" class="ending-text"></p>
+        <button id="btn-ending-next" class="secondary-btn small" type="button">CONTINUE ›</button>
+      </div>
+    </div>
+
+    <!-- Mirror Smirk Sanctuary Epilogue -->
+    <div id="mirror-overlay" class="mirror-overlay hidden">
+      <div id="mirror-card" class="mirror-card">
+        <div class="mirror-frame">
+          <div class="mirror-silhouette">
+            <div class="mirror-eye left"></div>
+            <div class="mirror-eye right"></div>
+            <div class="mirror-scar"></div>
+            <div class="mirror-mouth"></div>
+          </div>
         </div>
       </div>
-      <div class="modal-actions">
-        <button id="btn-endless" class="primary-btn">CONTINUE ENDLESS MODE</button>
-        <button id="btn-victory-restart" class="secondary-btn">PLAY AGAIN</button>
-        <button id="btn-victory-menu" class="secondary-btn">MAIN MENU</button>
+    </div>
+
+    <!-- Final Cut-to-Black Victory Screen -->
+    <div id="black-end-overlay" class="black-end-overlay hidden">
+      <div class="black-end-content">
+        <div class="booyah-tag">VICTORY ROYALE · THE VOID KING HAS FALLEN</div>
+        <h1 class="the-end-title">THE END</h1>
+        <p id="end-stats" class="end-stats"></p>
+        <button id="btn-end-replay" class="primary-btn" type="button">DROP AGAIN</button>
       </div>
     </div>
   </div>
 
-  <script>
-    if (window.location.protocol === 'file:') {
-      document.getElementById('file-warning')?.classList.remove('hidden');
-    }
-  </script>
-  <script type="module" src="./src/main.js"></script>
+  <script type="module" src="src/main.js"></script>
 </body>
 </html>
-

@@ -1,243 +1,93 @@
 /**
- * Hybrid Dual Controls + True Simultaneous Mobile Multi-Touch:
- * - Independent touch.identifier tracking so Left Thumb (Joystick), Right Thumb (Camera Swipe),
- *   and Fight Button taps/holds operate simultaneously with zero cross-talk or canvas bleed.
- * - Full Desktop Mouse (Pointer Lock + Click-and-Drag fallback) + Keyboard (WASD/Arrows, Q/E, 1/2/C/R/F/G/E/Shift/Space).
+ * Authentic Free Fire / PUBG Hybrid Controls:
+ *  - PC / Laptop: WASD, Shift (Sprint), Space (Jump), C (Crouch/Slide), Alt/Q (Dodge),
+ *    LMB (Fire/Attack), RMB (ADS Aim Zoom), R (Reload / Axe Throw), H/E (Medkit), 1/2/3 (Weapon Slots),
+ *    Mouse Pointer Lock + Click-Drag fallback.
+ *  - Mobile Multi-Touch: Independent touch.identifier tracking so Left Thumb steers Virtual Joystick
+ *    (with Auto-Sprint Lock when pushed upward) while Right Thumb simultaneously rotates the camera
+ *    OR presses Fire, Aim, Jump, Crouch, Dodge, Reload/Throw, Medkit, and Weapon Slots with zero bleed.
  */
-export class ControlsManager {
-  constructor(canvas, elements) {
+export class Controls {
+  constructor(canvas, ui = {}) {
     this.canvas = canvas;
-    this.el = elements;
+    this.ui = ui;
 
     this.keys = new Set();
+    this.moveX = 0;
+    this.moveY = 0;
+    this.sprint = false;
+    this.autoSprint = false;
+
+    this.fireHeld = false;
+    this.aimHeld = false;
+    this.mobileAimToggle = false;
+
+    this.lookDeltaX = 0;
+    this.lookDeltaY = 0;
+    this.pointerLocked = false;
+    this.draggingMouse = false;
+    this.lastMouseX = 0;
+    this.lastMouseY = 0;
     this.sensitivity = 1.0;
-    this.isGameplayActive = false;
 
-    this.isNativeTouch =
-      ('ontouchstart' in window && navigator.maxTouchPoints > 0) ||
-      window.matchMedia('(pointer: coarse)').matches;
+    // Independent touch identifiers for true simultaneous multi-touch
+    this.joyTouchId = null;
+    this.joyOriginX = 0;
+    this.joyOriginY = 0;
+    this.joyX = 0;
+    this.joyY = 0;
+    this.cameraTouchId = null;
+    this.lastCamTouchX = 0;
+    this.lastCamTouchY = 0;
 
-    // Default to FULL UI on both desktop and mobile so on-screen fight buttons are always accessible
-    let savedUi = null;
-    try {
-      savedUi = window.localStorage.getItem('god-of-ash-ui-full');
-    } catch {
-      savedUi = null;
-    }
-    this.touchOverride = savedUi === 'false' ? false : true;
-    this.touchEnabled = this.touchOverride;
-
-    // One-frame queued action triggers
-    this.queuedActions = {
-      light: false,
-      heavy: false,
-      axe: false,
-      weapon: false,
-      nextAxe: false,
-      nextMagic: false,
-      summon: false,
-      runic: false,
-      lock: false,
-      execute: false,
+    this.actions = {
+      jump: false,
+      crouch: false,
       dodge: false,
-      rage: false,
+      reloadOrThrow: false,
+      medkit: false,
+      slot: 0, // 1, 2, or 3
       pause: false
     };
 
-    // Continuous camera delta accumulated per frame
-    this.lookDeltaX = 0;
-    this.lookDeltaY = 0;
-
-    // Desktop click-and-drag fallback state when Pointer Lock is not active
-    this._mouseDown = false;
-    this._mouseBtn = -1;
-    this._dragStartX = 0;
-    this._dragStartY = 0;
-    this._dragLastX = 0;
-    this._dragLastY = 0;
-    this._didDrag = false;
-
-    // Multi-touch independent identifiers (Touch API) + Desktop Mouse Joystick fallback
-    this.joyTouchId = null;
-    this.joyPointerId = null; // non-touch mouse drag on virtual stick
-    this.joyOriginX = 0;
-    this.joyOriginY = 0;
-    this.joyMoveX = 0;
-    this.joyMoveY = 0;
-
-    this.camTouchId = null;
-    this.camLastX = 0;
-    this.camLastY = 0;
-
-    this.shieldTouchIds = new Set();
-    this.shieldMouseHeld = false;
-    this.touchShieldHeld = false;
-
-    // Portrait orientation overlay state
-    this._rotateDismissed = false;
-
     this._bindKeyboard();
     this._bindMouse();
-    this._bindMultiTouchControls();
-    this._protectHudButtons();
-    this._bindOrientationCheck();
-    this._syncTouchVisibility();
-  }
-
-  setGameplayActive(active) {
-    this.isGameplayActive = active;
-    if (!active) {
-      this.keys.clear();
-      this.shieldTouchIds.clear();
-      this.shieldMouseHeld = false;
-      this.touchShieldHeld = false;
-      this.el.touchShield?.classList.remove('pressed');
-      this._mouseDown = false;
-      this._didDrag = false;
-      this._resetJoystick();
-      this.camTouchId = null;
-      if (document.pointerLockElement === this.canvas) {
-        document.exitPointerLock?.();
-      }
-    }
-    this._syncTouchVisibility();
+    this._bindTouchCamera();
+    this._bindVirtualJoystick();
+    this._bindButtons();
   }
 
   setSensitivity(val) {
-    this.sensitivity = val;
-  }
-
-  toggleTouchUI() {
-    this.touchOverride = !this.touchEnabled;
-    try {
-      window.localStorage.setItem('god-of-ash-ui-full', String(this.touchOverride));
-    } catch {
-      // ignore storage errors
-    }
-    this._syncTouchVisibility();
-    return this.touchEnabled;
-  }
-
-  setTouchOverride(val) {
-    this.touchOverride = val === null ? true : Boolean(val);
-    try {
-      window.localStorage.setItem('god-of-ash-ui-full', String(this.touchOverride));
-    } catch {
-      // ignore storage errors
-    }
-    this._syncTouchVisibility();
-  }
-
-  _syncTouchVisibility() {
-    this.touchEnabled = this.touchOverride !== null ? this.touchOverride : true;
-    this.el.touchControls.classList.remove('hidden');
-    this.el.touchControls.classList.toggle('ui-minimal', !this.touchEnabled);
-    this.el.desktopLegend.classList.toggle('hidden', this.isNativeTouch || window.innerWidth <= 900);
-    const locked = document.pointerLockElement === this.canvas;
-    if (this.el.pointerHint) {
-      this.el.pointerHint.classList.toggle('hidden', this.isNativeTouch || locked || !this.isGameplayActive);
-    }
-    if (this.el.touchToggleBtn) {
-      this.el.touchToggleBtn.classList.toggle('active', this.touchEnabled);
-      this.el.touchToggleBtn.textContent = this.touchEnabled ? 'UI: FULL' : 'UI: MINIMAL';
-    }
-  }
-
-  _bindOrientationCheck() {
-    // Both Portrait and Landscape are natively supported — keep rotate overlay permanently hidden
-    this.el.rotateOverlay?.classList.add('hidden');
-    const syncViewport = () => {
-      this._syncTouchVisibility();
-      this.el.rotateOverlay?.classList.add('hidden');
-    };
-    window.addEventListener('resize', syncViewport);
-    window.addEventListener('orientationchange', () => {
-      syncViewport();
-      setTimeout(syncViewport, 120);
-    });
-    syncViewport();
-  }
-
-  requestPointerLockIfDesktop() {
-    if (this.isNativeTouch || !this.isGameplayActive) return;
-    if (document.pointerLockElement !== this.canvas && this.canvas.requestPointerLock) {
-      try {
-        const res = this.canvas.requestPointerLock();
-        if (res && typeof res.catch === 'function') res.catch(() => {});
-      } catch {
-        // Ignore browsers/iframes blocking pointer lock; click-and-drag fallback handles camera
-      }
-    }
-  }
-
-  _protectHudButtons() {
-    // Prevent utility buttons, training bar buttons & status chips from leaking clicks to canvas
-    const hudBtns = [
-      this.el.gfxBtn,
-      this.el.muteBtn,
-      this.el.touchToggleBtn,
-      this.el.forgeHudBtn,
-      this.el.rpgMenuBtn,
-      this.el.interactPrompt,
-      this.el.pauseBtn,
-      this.el.legendToggleBtn,
-      this.el.weaponChip,
-      this.el.axeLevelBadge,
-      this.el.dummyAtkBtn,
-      this.el.trainingFillBtn,
-      this.el.trainingExitBtn
-    ];
-    for (const btn of hudBtns) {
-      if (!btn) continue;
-      for (const evt of ['pointerdown', 'mousedown', 'touchstart']) {
-        btn.addEventListener(evt, (e) => {
-          e.stopPropagation();
-        });
-      }
-    }
+    this.sensitivity = Math.max(0.4, Math.min(2.4, Number(val) || 1.0));
   }
 
   _bindKeyboard() {
     window.addEventListener('keydown', (e) => {
-      if (e.code === 'Tab' && this.isGameplayActive) e.preventDefault();
-      if (e.repeat) {
-        this.keys.add(e.code);
+      if (e.repeat && ['Space', 'KeyC', 'AltLeft', 'AltRight', 'KeyQ', 'KeyR', 'KeyH', 'KeyE', 'Digit1', 'Digit2', 'Digit3', 'Escape'].includes(e.code)) {
         return;
       }
       this.keys.add(e.code);
 
-      if (e.code === 'KeyP' || e.code === 'Escape') {
-        this.queuedActions.pause = true;
-        return;
-      }
-
-      if (!this.isGameplayActive) return;
-
-      if (e.code === 'KeyF') {
-        this.queuedActions.heavy = true;
-      } else if (e.code === 'KeyR') {
-        this.queuedActions.axe = true;
-      } else if (e.code === 'Digit2' || e.code === 'Numpad2' || e.code === 'KeyC') {
-        this.queuedActions.weapon = true;
-      } else if (e.code === 'Digit3' || e.code === 'Numpad3' || e.code === 'KeyV') {
-        this.queuedActions.nextAxe = true;
-      } else if (e.code === 'Digit4' || e.code === 'Numpad4' || e.code === 'KeyZ') {
-        this.queuedActions.summon = true;
-      } else if (e.code === 'Digit5' || e.code === 'Numpad5' || e.code === 'KeyB') {
-        this.queuedActions.nextMagic = true;
-      } else if (e.code === 'Digit1' || e.code === 'Numpad1') {
-        this.queuedActions.runic = true;
-      } else if (e.code === 'Space') {
+      if (e.code === 'Space') {
         e.preventDefault();
-        this.queuedActions.dodge = true;
-      } else if (e.code === 'KeyG' || e.code === 'KeyX') {
-        this.queuedActions.rage = true;
-      } else if (e.code === 'Tab') {
-        this.queuedActions.lock = true;
-      } else if (e.code === 'KeyE') {
-        this.queuedActions.execute = true;
-      } else if (e.code === 'KeyH') {
-        this.el.legendBody?.classList.toggle('collapsed');
+        this.actions.jump = true;
+      } else if (e.code === 'KeyC' || e.code === 'ControlLeft') {
+        this.actions.crouch = true;
+      } else if (e.code === 'AltLeft' || e.code === 'AltRight' || e.code === 'KeyQ') {
+        e.preventDefault();
+        this.actions.dodge = true;
+      } else if (e.code === 'KeyR') {
+        this.actions.reloadOrThrow = true;
+      } else if (e.code === 'KeyH' || e.code === 'KeyE') {
+        this.actions.medkit = true;
+      } else if (e.code === 'Digit1') {
+        this.actions.slot = 1;
+      } else if (e.code === 'Digit2') {
+        this.actions.slot = 2;
+      } else if (e.code === 'Digit3') {
+        this.actions.slot = 3;
+      } else if (e.code === 'Escape') {
+        this.actions.pause = true;
       }
     });
 
@@ -247,440 +97,295 @@ export class ControlsManager {
 
     window.addEventListener('blur', () => {
       this.keys.clear();
-      this.shieldTouchIds.clear();
-      this.shieldMouseHeld = false;
-      this.touchShieldHeld = false;
-      this.el.touchShield?.classList.remove('pressed');
-      this._mouseDown = false;
-      this._didDrag = false;
-      this._resetJoystick();
-      this.camTouchId = null;
+      this.fireHeld = false;
+      this.aimHeld = false;
+      this.draggingMouse = false;
     });
   }
 
   _bindMouse() {
-    this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
-    this.canvas.addEventListener('auxclick', (e) => e.preventDefault());
-
-    this.canvas.addEventListener('mousedown', (e) => {
-      if (!this.isGameplayActive) return;
-      if (e.button === 0) {
-        this._mouseDown = true;
-        this._mouseBtn = 0;
-        this._dragStartX = e.clientX;
-        this._dragStartY = e.clientY;
-        this._dragLastX = e.clientX;
-        this._dragLastY = e.clientY;
-        this._didDrag = false;
-
-        if (document.pointerLockElement === this.canvas) {
-          this.queuedActions.light = true;
-        } else {
-          this.requestPointerLockIfDesktop();
-        }
-      } else if (e.button === 1) {
-        e.preventDefault();
-        this.queuedActions.lock = true;
-      } else if (e.button === 2) {
-        e.preventDefault();
-        this.queuedActions.heavy = true;
-      }
+    document.addEventListener('pointerlockchange', () => {
+      this.pointerLocked = document.pointerLockElement === this.canvas;
     });
 
-    window.addEventListener('mousemove', (e) => {
-      if (!this.isGameplayActive) return;
-      if (document.pointerLockElement === this.canvas) {
-        const scale = 0.0024 * this.sensitivity;
-        this.lookDeltaX += e.movementX * scale;
-        this.lookDeltaY += e.movementY * scale;
-      } else if (this._mouseDown && this._mouseBtn === 0) {
-        const totalDist = Math.hypot(e.clientX - this._dragStartX, e.clientY - this._dragStartY);
-        if (totalDist > 5) {
-          this._didDrag = true;
+    this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+    this.canvas.addEventListener('mousedown', (e) => {
+      if (e.button === 0) {
+        this.fireHeld = true;
+        if (!this.pointerLocked && this.canvas.requestPointerLock) {
+          this.canvas.requestPointerLock();
         }
-        if (this._didDrag) {
-          const dx = e.clientX - this._dragLastX;
-          const dy = e.clientY - this._dragLastY;
-          const scale = 0.0045 * this.sensitivity;
-          this.lookDeltaX += dx * scale;
-          this.lookDeltaY += dy * scale;
-        }
-        this._dragLastX = e.clientX;
-        this._dragLastY = e.clientY;
+        this.draggingMouse = true;
+        this.lastMouseX = e.clientX;
+        this.lastMouseY = e.clientY;
+      } else if (e.button === 2) {
+        this.aimHeld = true;
       }
     });
 
     window.addEventListener('mouseup', (e) => {
-      if (this._mouseDown && e.button === 0) {
-        if (this.isGameplayActive && document.pointerLockElement !== this.canvas && !this._didDrag) {
-          this.queuedActions.light = true;
-        }
-        this._mouseDown = false;
-        this._didDrag = false;
+      if (e.button === 0) {
+        this.fireHeld = false;
+        this.draggingMouse = false;
+      } else if (e.button === 2) {
+        this.aimHeld = false;
       }
     });
 
-    document.addEventListener('pointerlockchange', () => {
-      const locked = document.pointerLockElement === this.canvas;
-      if (this.el.pointerHint) {
-        this.el.pointerHint.classList.toggle('hidden', locked || this.isNativeTouch || !this.isGameplayActive);
+    window.addEventListener('mousemove', (e) => {
+      if (this.pointerLocked) {
+        this.lookDeltaX += e.movementX * 0.0024 * this.sensitivity;
+        this.lookDeltaY += e.movementY * 0.0021 * this.sensitivity;
+      } else if (this.draggingMouse) {
+        const dx = e.clientX - this.lastMouseX;
+        const dy = e.clientY - this.lastMouseY;
+        this.lastMouseX = e.clientX;
+        this.lastMouseY = e.clientY;
+        this.lookDeltaX += dx * 0.0042 * this.sensitivity;
+        this.lookDeltaY += dy * 0.0036 * this.sensitivity;
       }
     });
   }
 
-  _bindMultiTouchControls() {
-    const joyZone = this.el.joystickZone;
-    const joyBase = this.el.joystickBase;
-    const joyKnob = this.el.joystickKnob;
-    const camZone = this.el.cameraTouchZone;
+  _bindTouchCamera() {
+    this.canvas.addEventListener('touchstart', (e) => {
+      for (const t of e.changedTouches) {
+        if (this.cameraTouchId === null && t.identifier !== this.joyTouchId) {
+          this.cameraTouchId = t.identifier;
+          this.lastCamTouchX = t.clientX;
+          this.lastCamTouchY = t.clientY;
+        }
+      }
+    }, { passive: false });
+
+    this.canvas.addEventListener('touchmove', (e) => {
+      if (this.cameraTouchId === null) return;
+      for (const t of e.changedTouches) {
+        if (t.identifier === this.cameraTouchId) {
+          e.preventDefault();
+          const dx = t.clientX - this.lastCamTouchX;
+          const dy = t.clientY - this.lastCamTouchY;
+          this.lastCamTouchX = t.clientX;
+          this.lastCamTouchY = t.clientY;
+          this.lookDeltaX += dx * 0.0056 * this.sensitivity;
+          this.lookDeltaY += dy * 0.0045 * this.sensitivity;
+        }
+      }
+    }, { passive: false });
+
+    const endCam = (e) => {
+      for (const t of e.changedTouches) {
+        if (t.identifier === this.cameraTouchId) {
+          this.cameraTouchId = null;
+        }
+      }
+    };
+    this.canvas.addEventListener('touchend', endCam, { passive: true });
+    this.canvas.addEventListener('touchcancel', endCam, { passive: true });
+  }
+
+  _bindVirtualJoystick() {
+    const zone = this.ui.joystickZone;
+    const knob = this.ui.joystickKnob;
+    const sprintTag = this.ui.sprintLockTag;
+    if (!zone || !knob) return;
+
+    const maxR = 44;
 
     const updateStick = (clientX, clientY) => {
-      const maxR = (joyBase.clientWidth || 110) * 0.42;
-      let dx = clientX - this.joyOriginX;
-      let dy = clientY - this.joyOriginY;
-      const len = Math.hypot(dx, dy);
-      if (len > maxR) {
-        dx = (dx / len) * maxR;
-        dy = (dy / len) * maxR;
-      }
-      joyKnob.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
+      const dx = clientX - this.joyOriginX;
+      const dy = clientY - this.joyOriginY;
+      const dist = Math.hypot(dx, dy);
+      const clamped = Math.min(maxR, dist);
+      const ang = Math.atan2(dy, dx);
+      const kx = Math.cos(ang) * clamped;
+      const ky = Math.sin(ang) * clamped;
 
-      const nx = dx / maxR;
-      const ny = -dy / maxR; // screen up = forward (+1)
-      const mag = Math.hypot(nx, ny);
-      if (mag < 0.1) {
-        this.joyMoveX = 0;
-        this.joyMoveY = 0;
+      knob.style.transform = `translate3d(${kx.toFixed(1)}px, ${ky.toFixed(1)}px, 0)`;
+
+      const dead = 6;
+      if (dist < dead) {
+        this.joyX = 0;
+        this.joyY = 0;
+        this.autoSprint = false;
       } else {
-        this.joyMoveX = nx;
-        this.joyMoveY = ny;
+        this.joyX = kx / maxR;
+        this.joyY = -ky / maxR; // Up = +1 forward
+        // Free Fire / PUBG Auto-Sprint when pushing thumbstick fully forward!
+        this.autoSprint = this.joyY > 0.84;
+      }
+      if (sprintTag) {
+        sprintTag.classList.toggle('active', this.autoSprint);
       }
     };
 
-    // --- 1. Virtual Thumbstick: True Touch-Identifier Tracking + Desktop Mouse Drag ---
-    joyZone.addEventListener(
-      'touchstart',
-      (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        if (this.joyTouchId !== null) return;
-        const t = e.changedTouches[0];
-        if (!t) return;
-        this.joyTouchId = t.identifier;
-        const rect = joyBase.getBoundingClientRect();
-        this.joyOriginX = rect.left + rect.width * 0.5;
-        this.joyOriginY = rect.top + rect.height * 0.5;
-        joyBase.classList.add('active');
-        updateStick(t.clientX, t.clientY);
-      },
-      { passive: false }
-    );
-
-    // Desktop mouse drag support on virtual joystick
-    joyZone.addEventListener('mousedown', (e) => {
-      e.stopPropagation();
-      e.preventDefault();
-    });
-    joyZone.addEventListener('pointerdown', (e) => {
-      if (e.pointerType === 'touch') return; // Handled cleanly by touchstart
+    zone.addEventListener('touchstart', (e) => {
       e.preventDefault();
       e.stopPropagation();
-      if (this.joyPointerId !== null) return;
-      this.joyPointerId = e.pointerId;
-      joyZone.setPointerCapture?.(e.pointerId);
-      const rect = joyBase.getBoundingClientRect();
-      this.joyOriginX = rect.left + rect.width * 0.5;
-      this.joyOriginY = rect.top + rect.height * 0.5;
-      joyBase.classList.add('active');
-      updateStick(e.clientX, e.clientY);
-    });
-    joyZone.addEventListener('pointermove', (e) => {
-      if (e.pointerType === 'touch' || e.pointerId !== this.joyPointerId) return;
-      e.preventDefault();
-      updateStick(e.clientX, e.clientY);
-    });
-    const endMouseJoy = (e) => {
-      if (e.pointerType === 'touch' || e.pointerId !== this.joyPointerId) return;
-      this._resetJoystick();
-    };
-    joyZone.addEventListener('pointerup', endMouseJoy);
-    joyZone.addEventListener('pointercancel', endMouseJoy);
+      if (this.joyTouchId !== null) return;
+      const t = e.changedTouches[0];
+      if (!t) return;
+      this.joyTouchId = t.identifier;
+      const rect = zone.getBoundingClientRect();
+      this.joyOriginX = rect.left + rect.width / 2;
+      this.joyOriginY = rect.top + rect.height / 2;
+      updateStick(t.clientX, t.clientY);
+    }, { passive: false });
 
-    // --- 2. Right-Side Camera Swipe Zone (Independent touch.identifier) ---
-    const startCamTouch = (e) => {
-      if (!this.isGameplayActive) return;
-      for (let i = 0; i < e.changedTouches.length; i++) {
-        const t = e.changedTouches[i];
-        if (t.identifier === this.joyTouchId) continue;
-        if (this.camTouchId === null) {
-          e.preventDefault();
-          this.camTouchId = t.identifier;
-          this.camLastX = t.clientX;
-          this.camLastY = t.clientY;
-          break;
-        }
-      }
-    };
-
-    camZone.addEventListener('touchstart', startCamTouch, { passive: false });
-    // Also allow swiping directly on canvas on touch screens (e.g., if UI: MINIMAL is toggled on mobile/tablet)
-    this.canvas.addEventListener(
-      'touchstart',
-      (e) => {
-        if (!this.isGameplayActive) return;
-        for (let i = 0; i < e.changedTouches.length; i++) {
-          const t = e.changedTouches[i];
-          if (t.identifier === this.joyTouchId) continue;
-          if (this.camTouchId === null) {
-            e.preventDefault();
-            this.camTouchId = t.identifier;
-            this.camLastX = t.clientX;
-            this.camLastY = t.clientY;
-            break;
-          }
-        }
-      },
-      { passive: false }
-    );
-
-    // Global window touchmove/touchend/touchcancel resolves BOTH joyTouchId and camTouchId simultaneously!
-    window.addEventListener(
-      'touchmove',
-      (e) => {
-        let handled = false;
-        for (let i = 0; i < e.changedTouches.length; i++) {
-          const t = e.changedTouches[i];
-          if (t.identifier === this.joyTouchId) {
-            updateStick(t.clientX, t.clientY);
-            handled = true;
-          } else if (t.identifier === this.camTouchId) {
-            const dx = t.clientX - this.camLastX;
-            const dy = t.clientY - this.camLastY;
-            this.camLastX = t.clientX;
-            this.camLastY = t.clientY;
-            const scale = 0.0054 * this.sensitivity;
-            this.lookDeltaX += dx * scale;
-            this.lookDeltaY += dy * scale;
-            handled = true;
-          }
-        }
-        if (handled && this.isGameplayActive) {
-          e.preventDefault();
-        }
-      },
-      { passive: false }
-    );
-
-    const endGlobalTouches = (e) => {
-      for (let i = 0; i < e.changedTouches.length; i++) {
-        const t = e.changedTouches[i];
+    zone.addEventListener('touchmove', (e) => {
+      if (this.joyTouchId === null) return;
+      for (const t of e.changedTouches) {
         if (t.identifier === this.joyTouchId) {
-          this._resetJoystick();
+          e.preventDefault();
+          e.stopPropagation();
+          updateStick(t.clientX, t.clientY);
         }
-        if (t.identifier === this.camTouchId) {
-          this.camTouchId = null;
-        }
-        if (this.shieldTouchIds.has(t.identifier)) {
-          this.shieldTouchIds.delete(t.identifier);
-          this._syncShieldHeldState();
+      }
+    }, { passive: false });
+
+    const releaseStick = (e) => {
+      for (const t of e.changedTouches) {
+        if (t.identifier === this.joyTouchId) {
+          this.joyTouchId = null;
+          this.joyX = 0;
+          this.joyY = 0;
+          this.autoSprint = false;
+          knob.style.transform = 'translate3d(0px, 0px, 0)';
+          if (sprintTag) sprintTag.classList.remove('active');
         }
       }
     };
-    window.addEventListener('touchend', endGlobalTouches, { passive: true });
-    window.addEventListener('touchcancel', endGlobalTouches, { passive: true });
+    zone.addEventListener('touchend', releaseStick, { passive: true });
+    zone.addEventListener('touchcancel', releaseStick, { passive: true });
+  }
 
-    // --- 3. On-Screen Fight Buttons (Multi-touch safe + Desktop mouse safe, zero canvas bleed) ---
-    const bindTapBtn = (btn, actionKey) => {
-      if (!btn) return;
-      btn.addEventListener(
-        'touchstart',
-        (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          btn.classList.add('pressed');
-          this.queuedActions[actionKey] = true;
-        },
-        { passive: false }
-      );
-      const endTouchBtn = (e) => {
-        e.stopPropagation();
-        btn.classList.remove('pressed');
-      };
-      btn.addEventListener('touchend', endTouchBtn, { passive: false });
-      btn.addEventListener('touchcancel', endTouchBtn, { passive: false });
+  _bindHoldButton(el, onDown, onUp) {
+    if (!el) return;
+    const press = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      el.classList.add('pressed');
+      onDown();
+    };
+    const release = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      el.classList.remove('pressed');
+      onUp();
+    };
+    el.addEventListener('touchstart', press, { passive: false });
+    el.addEventListener('touchend', release, { passive: false });
+    el.addEventListener('touchcancel', release, { passive: false });
+    el.addEventListener('mousedown', press);
+    el.addEventListener('mouseup', release);
+    el.addEventListener('mouseleave', () => {
+      if (el.classList.contains('pressed')) {
+        el.classList.remove('pressed');
+        onUp();
+      }
+    });
+  }
 
-      btn.addEventListener('mousedown', (e) => {
-        e.stopPropagation();
-        e.preventDefault();
-      });
-      btn.addEventListener('pointerdown', (e) => {
-        if (e.pointerType === 'touch') return; // Handled by touchstart
-        e.preventDefault();
-        e.stopPropagation();
-        btn.classList.add('pressed');
-        this.queuedActions[actionKey] = true;
-      });
-      const releaseMouse = (e) => {
-        if (e && e.pointerType === 'touch') return;
-        if (e) e.stopPropagation();
-        btn.classList.remove('pressed');
-      };
-      btn.addEventListener('pointerup', releaseMouse);
-      btn.addEventListener('pointercancel', releaseMouse);
-      btn.addEventListener('pointerleave', releaseMouse);
+  _bindTapButton(el, onTap) {
+    if (!el) return;
+    const tap = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      el.classList.add('pressed');
+      onTap();
+      setTimeout(() => el.classList.remove('pressed'), 110);
+    };
+    el.addEventListener('touchstart', tap, { passive: false });
+    el.addEventListener('mousedown', tap);
+  }
+
+  _bindButtons() {
+    // Primary Right-Side Fire & Left-Side Secondary Fire
+    this._bindHoldButton(
+      this.ui.btnFire,
+      () => { this.fireHeld = true; },
+      () => { this.fireHeld = false; }
+    );
+    this._bindHoldButton(
+      this.ui.btnFireLeft,
+      () => { this.fireHeld = true; },
+      () => { this.fireHeld = false; }
+    );
+
+    // ADS Scope Toggle on Mobile / Click
+    this._bindTapButton(this.ui.btnAim, () => {
+      this.mobileAimToggle = !this.mobileAimToggle;
+      if (this.ui.btnAim) {
+        this.ui.btnAim.classList.toggle('active', this.mobileAimToggle);
+      }
+    });
+
+    this._bindTapButton(this.ui.btnJump, () => { this.actions.jump = true; });
+    this._bindTapButton(this.ui.btnCrouch, () => { this.actions.crouch = true; });
+    this._bindTapButton(this.ui.btnDodge, () => { this.actions.dodge = true; });
+    this._bindTapButton(this.ui.btnReload, () => { this.actions.reloadOrThrow = true; });
+    this._bindTapButton(this.ui.btnMedkit, () => { this.actions.medkit = true; });
+
+    this._bindTapButton(this.ui.slot1, () => { this.actions.slot = 1; });
+    this._bindTapButton(this.ui.slot2, () => { this.actions.slot = 2; });
+    this._bindTapButton(this.ui.slot3, () => { this.actions.slot = 3; });
+  }
+
+  sample() {
+    let kx = 0;
+    let ky = 0;
+    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) kx -= 1;
+    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) kx += 1;
+    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) ky += 1;
+    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) ky -= 1;
+
+    const useJoy = Math.hypot(this.joyX, this.joyY) > 0.05;
+    this.moveX = useJoy ? this.joyX : kx;
+    this.moveY = useJoy ? this.joyY : ky;
+
+    const mag = Math.hypot(this.moveX, this.moveY);
+    if (mag > 1) {
+      this.moveX /= mag;
+      this.moveY /= mag;
+    }
+
+    const kbSprint = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+    this.sprint = (kbSprint && mag > 0.2) || this.autoSprint;
+
+    const out = {
+      moveX: this.moveX,
+      moveY: this.moveY,
+      sprint: this.sprint,
+      fireHeld: this.fireHeld,
+      aimHeld: this.aimHeld || this.mobileAimToggle,
+      lookDeltaX: this.lookDeltaX,
+      lookDeltaY: this.lookDeltaY,
+      jump: this.actions.jump,
+      crouch: this.actions.crouch,
+      dodge: this.actions.dodge,
+      reloadOrThrow: this.actions.reloadOrThrow,
+      medkit: this.actions.medkit,
+      slot: this.actions.slot,
+      pause: this.actions.pause
     };
 
-    bindTapBtn(this.el.touchLight, 'light');
-    bindTapBtn(this.el.touchHeavy, 'heavy');
-    bindTapBtn(this.el.touchAxe, 'axe');
-    bindTapBtn(this.el.touchWeapon, 'weapon');
-    bindTapBtn(this.el.touchNextAxe, 'nextAxe');
-    bindTapBtn(this.el.touchSummon, 'summon');
-    bindTapBtn(this.el.touchRunic, 'runic');
-    bindTapBtn(this.el.touchDodge, 'dodge');
-    bindTapBtn(this.el.touchRage, 'rage');
-    bindTapBtn(this.el.touchLock, 'lock');
-    bindTapBtn(this.el.touchExecute, 'execute');
-
-    // Also allow clicking the top-left weapon chip & axe badge to switch weapon / cycle unlocked axes!
-    if (this.el.weaponChip) {
-      this.el.weaponChip.addEventListener('click', (e) => {
-        e.stopPropagation();
-        if (this.isGameplayActive) this.queuedActions.weapon = true;
-      });
-    }
-    if (this.el.axeLevelBadge) {
-      this.el.axeLevelBadge.addEventListener('click', (e) => {
-        e.stopPropagation();
-        if (this.isGameplayActive) this.queuedActions.nextAxe = true;
-      });
-    }
-
-    // --- 4. Shield Hold / Tap Parry Button (tracks specific touch.identifier) ---
-    const shieldBtn = this.el.touchShield;
-    if (shieldBtn) {
-      shieldBtn.addEventListener(
-        'touchstart',
-        (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          for (let i = 0; i < e.changedTouches.length; i++) {
-            this.shieldTouchIds.add(e.changedTouches[i].identifier);
-          }
-          this._syncShieldHeldState();
-        },
-        { passive: false }
-      );
-      const endShieldTouch = (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        for (let i = 0; i < e.changedTouches.length; i++) {
-          this.shieldTouchIds.delete(e.changedTouches[i].identifier);
-        }
-        this._syncShieldHeldState();
-      };
-      shieldBtn.addEventListener('touchend', endShieldTouch, { passive: false });
-      shieldBtn.addEventListener('touchcancel', endShieldTouch, { passive: false });
-
-      shieldBtn.addEventListener('mousedown', (e) => {
-        e.stopPropagation();
-        e.preventDefault();
-      });
-      shieldBtn.addEventListener('pointerdown', (e) => {
-        if (e.pointerType === 'touch') return;
-        e.preventDefault();
-        e.stopPropagation();
-        shieldBtn.setPointerCapture?.(e.pointerId);
-        this.shieldMouseHeld = true;
-        this._syncShieldHeldState();
-      });
-      const endShieldMouse = (e) => {
-        if (e.pointerType === 'touch') return;
-        this.shieldMouseHeld = false;
-        this._syncShieldHeldState();
-      };
-      shieldBtn.addEventListener('pointerup', endShieldMouse);
-      shieldBtn.addEventListener('pointercancel', endShieldMouse);
-    }
-  }
-
-  _syncShieldHeldState() {
-    this.touchShieldHeld = this.shieldTouchIds.size > 0 || this.shieldMouseHeld;
-    this.el.touchShield?.classList.toggle('pressed', this.touchShieldHeld);
-  }
-
-  _resetJoystick() {
-    this.joyTouchId = null;
-    this.joyPointerId = null;
-    this.joyMoveX = 0;
-    this.joyMoveY = 0;
-    this.el.joystickBase?.classList.remove('active');
-    if (this.el.joystickKnob) {
-      this.el.joystickKnob.style.transform = 'translate(-50%, -50%)';
-    }
-  }
-
-  consumeFrameInput(dt) {
-    // WASD + Arrow Keys Movement + Virtual Thumbstick
-    let moveX = this.joyMoveX;
-    let moveY = this.joyMoveY;
-    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) moveX -= 1;
-    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) moveX += 1;
-    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) moveY += 1;
-    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) moveY -= 1;
-
-    const len = Math.hypot(moveX, moveY);
-    if (len > 1) {
-      moveX /= len;
-      moveY /= len;
-    }
-
-    // Q / E keyboard camera orbit
-    const keyTurnSpeed = 2.25 * this.sensitivity;
-    if (this.keys.has('KeyQ')) {
-      this.lookDeltaX -= keyTurnSpeed * dt;
-    }
-    if (this.keys.has('KeyE')) {
-      this.lookDeltaX += keyTurnSpeed * dt;
-    }
-
-    const frame = {
-      moveX,
-      moveY,
-      lookX: this.lookDeltaX,
-      lookY: this.lookDeltaY,
-      shield: this.touchShieldHeld || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight'),
-      light: this.queuedActions.light,
-      heavy: this.queuedActions.heavy,
-      axe: this.queuedActions.axe,
-      weapon: this.queuedActions.weapon,
-      nextAxe: this.queuedActions.nextAxe,
-      nextMagic: this.queuedActions.nextMagic,
-      summon: this.queuedActions.summon,
-      runic: this.queuedActions.runic,
-      lock: this.queuedActions.lock,
-      execute: this.queuedActions.execute,
-      dodge: this.queuedActions.dodge,
-      rage: this.queuedActions.rage,
-      pause: this.queuedActions.pause
-    };
-
+    // Consume one-shot events & look deltas
     this.lookDeltaX = 0;
     this.lookDeltaY = 0;
-    this.queuedActions.light = false;
-    this.queuedActions.heavy = false;
-    this.queuedActions.axe = false;
-    this.queuedActions.weapon = false;
-    this.queuedActions.nextAxe = false;
-    this.queuedActions.nextMagic = false;
-    this.queuedActions.summon = false;
-    this.queuedActions.runic = false;
-    this.queuedActions.lock = false;
-    this.queuedActions.execute = false;
-    this.queuedActions.dodge = false;
-    this.queuedActions.rage = false;
-    this.queuedActions.pause = false;
+    this.actions.jump = false;
+    this.actions.crouch = false;
+    this.actions.dodge = false;
+    this.actions.reloadOrThrow = false;
+    this.actions.medkit = false;
+    this.actions.slot = 0;
+    this.actions.pause = false;
 
-    return frame;
+    return out;
+  }
+
+  clearAimToggle() {
+    this.mobileAimToggle = false;
+    if (this.ui.btnAim) this.ui.btnAim.classList.remove('active');
   }
 }

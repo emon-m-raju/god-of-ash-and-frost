@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { OPEN_WORLD_RADIUS } from './world.js';
+import { ISLAND_RADIUS } from './world.js';
 import { createRim } from './rim.js';
 
 function shortestAngleDiff(current, target) {
@@ -108,6 +108,7 @@ export class VoidKingBoss {
     this._buildModel();
 
     this.chestY = 2.25;
+    this.headY = 3.35;
     this.promptY = 5.4;
     this.rimFlash = 0;
     this.rimClock = 0;
@@ -463,8 +464,8 @@ export class VoidKingBoss {
       p.mesh.position.copy(p.pos);
       p.mesh.rotation.y += 10 * dt;
       let remove = p.life <= 0;
-      if (!remove && player.isAlive() && Math.hypot(player.position.x - p.pos.x, player.position.z - p.pos.z) < 1.1) {
-        const res = player.receiveAttack(p.pos, Math.round(20 * this.dmgMult), true, callbacks, false);
+      if (!remove && player.isAlive() && Math.hypot(player.position.x - p.pos.x, player.position.z - p.pos.z) < 1.15) {
+        const res = player.receiveDamage(Math.round(18 * this.dmgMult), callbacks);
         if (res !== 'dodged') remove = true;
       }
       if (remove) {
@@ -486,7 +487,7 @@ export class VoidKingBoss {
         this.vfx.spawnBurst(m.pos.clone().add(new THREE.Vector3(0, 0.5, 0)), 22, 'crimson', 9, 14);
         this.vfx.spawnRing(m.pos, { color: 0xff2233, startScale: 0.6, endScale: 4.0, duration: 0.36 });
         if (player.isAlive() && Math.hypot(player.position.x - m.pos.x, player.position.z - m.pos.z) < 3.4) {
-          player.receiveAttack(m.pos, Math.round(26 * this.dmgMult), true, callbacks, true);
+          player.receiveDamage(Math.round(24 * this.dmgMult), callbacks);
         }
         this.scene.remove(m.ring);
         this.scene.remove(m.rock);
@@ -552,11 +553,7 @@ export class VoidKingBoss {
         this.telegraphMat.opacity = 0;
         callbacks?.audio?.playSwing?.(3, true);
         if (dist <= 4.5 && player.isAlive()) {
-          const res = player.receiveAttack(this.root.position, Math.round(21 * this.dmgMult), true, callbacks, false);
-          if (res === 'parried') {
-            this.applyParryStun(callbacks?.audio);
-            return;
-          }
+          player.receiveDamage(Math.round(20 * this.dmgMult), callbacks);
         }
       }
       if (this.stateTimer >= this.stateDuration) {
@@ -624,8 +621,8 @@ export class VoidKingBoss {
     }
 
     const r = Math.hypot(this.root.position.x, this.root.position.z);
-    if (r > OPEN_WORLD_RADIUS - 1.5) {
-      const s = (OPEN_WORLD_RADIUS - 1.5) / r;
+    if (r > ISLAND_RADIUS - 3.5) {
+      const s = (ISLAND_RADIUS - 3.5) / r;
       this.root.position.x *= s;
       this.root.position.z *= s;
     }
@@ -645,3 +642,4 @@ export class VoidKingBoss {
     this.scene.remove(this.root);
   }
 }
+

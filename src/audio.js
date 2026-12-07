@@ -480,5 +480,32 @@ export class SoundEngine {
       this._tone({ type: 'triangle', startFreq: f, endFreq: f, duration: 0.38, gain: 0.2, delay: idx * 0.08 });
     });
   }
+
+  playRifleShot() {
+    if (!this._ready()) return;
+    // Crisp high-velocity Spirit Crossbow / Arcane Rifle snap
+    this._noiseBurst({ duration: 0.085, filterType: 'bandpass', startFreq: 2600, endFreq: 720, q: 1.8, gain: 0.28 });
+    this._tone({ type: 'triangle', startFreq: 420, endFreq: 130, duration: 0.09, gain: 0.22 });
+    this._tone({ type: 'sine', startFreq: 1180, endFreq: 520, duration: 0.06, gain: 0.1 });
+  }
+
+  playHitMarker(isHeadshot = false) {
+    if (!this._ready()) return;
+    if (isHeadshot) {
+      // Crisp metallic headshot ding!
+      this._tone({ type: 'sine', startFreq: 1580, endFreq: 1920, duration: 0.14, gain: 0.28 });
+      this._tone({ type: 'triangle', startFreq: 2450, endFreq: 2100, duration: 0.12, gain: 0.18, delay: 0.02 });
+    } else {
+      // Tactical Free Fire / PUBG hit-marker tick
+      this._tone({ type: 'triangle', startFreq: 1120, endFreq: 680, duration: 0.055, gain: 0.2 });
+    }
+  }
+
+  playReload() {
+    if (!this._ready()) return;
+    // Magazine click-clack
+    this._tone({ type: 'square', startFreq: 380, endFreq: 240, duration: 0.07, gain: 0.12 });
+    this._tone({ type: 'triangle', startFreq: 760, endFreq: 980, duration: 0.09, gain: 0.16, delay: 0.14 });
+  }
 }
 
