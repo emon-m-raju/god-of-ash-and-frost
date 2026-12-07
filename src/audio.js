@@ -1,0 +1,400 @@
+/**
+ * Procedural Web Audio API sound effects & ambient fire-temple rumble.
+ * Zero external audio files required.
+ */
+const DRUM_PATTERN = [1.0, 0, 0.5, 0.38, 0.92, 0, 0.55, 0.4];
+
+export class SoundEngine {
+  constructor() {
+    this.ctx = null;
+    this.master = null;
+    this.noiseBuffer = null;
+    this.muted = false;
+    this.ambientStarted = false;
+    this.ambientGain = null;
+    this._drumTimer = null;
+    this._drumNext = 0;
+    this._drumBeat = 0;
+    this._drumIntensity = 0;
+  }
+
+  unlock() {
+    if (typeof window === 'undefined') return;
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+
+    if (!this.ctx) {
+      this.ctx = new AudioCtx();
+      this.master = this.ctx.createGain();
+      this.master.gain.value = this.muted ? 0 : 0.72;
+
+      // Mild compressor prevents clipping during intense multi-enemy parries
+      const comp = this.ctx.createDynamicsCompressor();
+      comp.threshold.value = -14;
+      comp.knee.value = 18;
+      comp.ratio.value = 6;
+      comp.attack.value = 0.003;
+      comp.release.value = 0.15;
+
+      this.master.connect(comp);
+      comp.connect(this.ctx.destination);
+      this.noiseBuffer = this._createNoiseBuffer(1.5);
+    }
+
+    if (this.ctx.state === 'suspended') {
+      this.ctx.resume().catch(() => {});
+    }
+
+    if (!this.ambientStarted) {
+      this._startAmbient();
+    }
+  }
+
+  setMuted(muted) {
+    this.muted = Boolean(muted);
+    if (this.master && this.ctx) {
+      this.master.gain.setTargetAtTime(this.muted ? 0 : 0.72, this.ctx.currentTime, 0.03);
+    }
+  }
+
+  _createNoiseBuffer(seconds) {
+    const length = Math.floor(this.ctx.sampleRate * seconds);
+    const buffer = this.ctx.createBuffer(1, length, this.ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < length; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+    return buffer;
+  }
+
+  _ready() {
+    if (!this.ctx || this.muted) return false;
+    if (this.ctx.state === 'suspended') {
+      this.ctx.resume().catch(() => {});
+    }
+    return this.ctx.state === 'running';
+  }
+
+  _startAmbient() {
+    if (!this.ctx) return;
+    this.ambientStarted = true;
+    try {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      src.loop = true;
+
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = 135;
+
+      this.ambientGain = this.ctx.createGain();
+      this.ambientGain.gain.value = 0.06;
+
+      src.connect(filter);
+      filter.connect(this.ambientGain);
+      this.ambientGain.connect(this.master);
+      src.start();
+    } catch {
+      // Ignore if audio context isn't ready yet
+    }
+  }
+
+  _noiseBurst({ duration = 0.2, filterType = 'bandpass', startFreq = 900, endFreq = 300, q = 1.6, gain = 0.25, delay = 0 }) {
+    if (!this._ready()) return;
+    const t = this.ctx.currentTime + delay;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = filterType;
+    filter.Q.value = q;
+    filter.frequency.setValueAtTime(startFreq, t);
+    filter.frequency.exponentialRampToValueAtTime(Math.max(40, endFreq), t + duration);
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(gain, t + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + duration);
+
+    src.connect(filter);
+    filter.connect(g);
+    g.connect(this.master);
+    src.start(t);
+    src.stop(t + duration + 0.02);
+  }
+
+  _tone({ type = 'triangle', startFreq = 220, endFreq = 110, duration = 0.18, gain = 0.25, delay = 0, attack = 0.006 }) {
+    if (!this._ready()) return;
+    const t = this.ctx.currentTime + delay;
+    const osc = this.ctx.createOscillator();
+    osc.type = type;
+    osc.frequency.setValueAtTime(startFreq, t);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(25, endFreq), t + duration);
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(gain, t + attack);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + duration);
+
+    osc.connect(g);
+    g.connect(this.master);
+    osc.start(t);
+    osc.stop(t + duration + 0.02);
+  }
+
+  playSwing(comboStep = 1, isHeavy = false) {
+    if (!this._ready()) return;
+    if (isHeavy) {
+      this._noiseBurst({ duration: 0.34, startFreq: 680, endFreq: 180, q: 1.2, gain: 0.36 });
+      this._tone({ type: 'sawtooth', startFreq: 175, endFreq: 72, duration: 0.28, gain: 0.14 });
+      return;
+    }
+    const base = 760 + comboStep * 160;
+    this._noiseBurst({ duration: 0.17, startFreq: base, endFreq: 260, q: 1.8, gain: 0.26 });
+    this._tone({ type: 'sine', startFreq: 380 + comboStep * 55, endFreq: 190, duration: 0.11, gain: 0.09 });
+  }
+
+  playHeavySlam() {
+    if (!this._ready()) return;
+    this._tone({ type: 'sine', startFreq: 130, endFreq: 34, duration: 0.36, gain: 0.55 });
+    this._tone({ type: 'triangle', startFreq: 220, endFreq: 55, duration: 0.24, gain: 0.3 });
+    this._noiseBurst({ duration: 0.28, filterType: 'lowpass', startFreq: 1600, endFreq: 160, q: 0.9, gain: 0.4 });
+  }
+
+  playHit(isHeavy = false) {
+    if (!this._ready()) return;
+    this._tone({
+      type: 'triangle',
+      startFreq: isHeavy ? 150 : 185,
+      endFreq: isHeavy ? 44 : 62,
+      duration: isHeavy ? 0.22 : 0.13,
+      gain: isHeavy ? 0.48 : 0.32
+    });
+    this._noiseBurst({
+      duration: isHeavy ? 0.16 : 0.09,
+      filterType: 'bandpass',
+      startFreq: isHeavy ? 1400 : 1900,
+      endFreq: 420,
+      q: 1.3,
+      gain: isHeavy ? 0.3 : 0.2
+    });
+  }
+
+  playShieldBlock() {
+    if (!this._ready()) return;
+    // Metallic clang on bronze/iron shield
+    this._tone({ type: 'square', startFreq: 310, endFreq: 190, duration: 0.18, gain: 0.16 });
+    this._tone({ type: 'triangle', startFreq: 690, endFreq: 430, duration: 0.22, gain: 0.22 });
+    this._noiseBurst({ duration: 0.12, filterType: 'highpass', startFreq: 2200, endFreq: 900, q: 1.5, gain: 0.22 });
+  }
+
+  playParry() {
+    if (!this._ready()) return;
+    // Golden resonant parry chime + sharp snap
+    this._noiseBurst({ duration: 0.08, filterType: 'highpass', startFreq: 3000, endFreq: 1400, q: 2, gain: 0.28 });
+    this._tone({ type: 'sine', startFreq: 740, endFreq: 730, duration: 0.52, gain: 0.32, attack: 0.004 });
+    this._tone({ type: 'triangle', startFreq: 1110, endFreq: 1095, duration: 0.48, gain: 0.22, attack: 0.004 });
+    this._tone({ type: 'sine', startFreq: 1480, endFreq: 1470, duration: 0.42, gain: 0.18, attack: 0.004 });
+    this._tone({ type: 'sine', startFreq: 2220, endFreq: 2180, duration: 0.32, gain: 0.11, delay: 0.015 });
+  }
+
+  playGuardBreak() {
+    if (!this._ready()) return;
+    this._tone({ type: 'sawtooth', startFreq: 260, endFreq: 65, duration: 0.36, gain: 0.26 });
+    this._tone({ type: 'sine', startFreq: 980, endFreq: 520, duration: 0.32, gain: 0.22 });
+    this._noiseBurst({ duration: 0.26, filterType: 'bandpass', startFreq: 2600, endFreq: 480, q: 1.2, gain: 0.36 });
+  }
+
+  playAxeThrow() {
+    if (!this._ready()) return;
+    this._noiseBurst({ duration: 0.24, startFreq: 1100, endFreq: 360, q: 2.4, gain: 0.28 });
+    this._tone({ type: 'sine', startFreq: 520, endFreq: 290, duration: 0.2, gain: 0.16 });
+  }
+
+  playAxeStick() {
+    if (!this._ready()) return;
+    this._tone({ type: 'triangle', startFreq: 145, endFreq: 55, duration: 0.15, gain: 0.36 });
+    this._noiseBurst({ duration: 0.09, filterType: 'lowpass', startFreq: 1200, endFreq: 240, q: 1.0, gain: 0.24 });
+  }
+
+  playAxeRecall() {
+    if (!this._ready()) return;
+    this._noiseBurst({ duration: 0.34, startFreq: 280, endFreq: 1500, q: 2.2, gain: 0.26 });
+    this._tone({ type: 'sine', startFreq: 240, endFreq: 660, duration: 0.3, gain: 0.18 });
+  }
+
+  playAxeCatch() {
+    if (!this._ready()) return;
+    this._tone({ type: 'sine', startFreq: 160, endFreq: 52, duration: 0.16, gain: 0.44 });
+    this._tone({ type: 'triangle', startFreq: 880, endFreq: 620, duration: 0.24, gain: 0.16, delay: 0.02 });
+    this._noiseBurst({ duration: 0.08, startFreq: 1800, endFreq: 500, q: 1.4, gain: 0.2 });
+  }
+
+  playDodge() {
+    if (!this._ready()) return;
+    this._noiseBurst({ duration: 0.16, filterType: 'bandpass', startFreq: 550, endFreq: 1400, q: 1.3, gain: 0.22 });
+  }
+
+  playPlayerHurt() {
+    if (!this._ready()) return;
+    this._tone({ type: 'sawtooth', startFreq: 140, endFreq: 48, duration: 0.24, gain: 0.32 });
+    this._noiseBurst({ duration: 0.15, filterType: 'lowpass', startFreq: 900, endFreq: 180, q: 1.1, gain: 0.28 });
+  }
+
+  playRageActivate() {
+    if (!this._ready()) return;
+    this._tone({ type: 'sawtooth', startFreq: 95, endFreq: 185, duration: 0.55, gain: 0.24 });
+    this._tone({ type: 'sine', startFreq: 120, endFreq: 45, duration: 0.65, gain: 0.42 });
+    this._noiseBurst({ duration: 0.5, filterType: 'bandpass', startFreq: 400, endFreq: 1600, q: 1.0, gain: 0.32 });
+  }
+
+  playEnemyDeath() {
+    if (!this._ready()) return;
+    this._tone({ type: 'triangle', startFreq: 190, endFreq: 50, duration: 0.26, gain: 0.22 });
+    this._noiseBurst({ duration: 0.24, filterType: 'bandpass', startFreq: 1200, endFreq: 260, q: 1.1, gain: 0.22 });
+  }
+
+  playWaveBanner() {
+    if (!this._ready()) return;
+    this._tone({ type: 'sawtooth', startFreq: 110, endFreq: 108, duration: 0.65, gain: 0.15, attack: 0.05 });
+    this._tone({ type: 'triangle', startFreq: 165, endFreq: 162, duration: 0.72, gain: 0.18, attack: 0.06 });
+  }
+
+  playRunicSlam() {
+    if (!this._ready()) return;
+    // Frost-fire eruption: sub-bass slam + surging flame noise + crystalline rune chord
+    this._tone({ type: 'sine', startFreq: 140, endFreq: 32, duration: 0.48, gain: 0.58 });
+    this._tone({ type: 'triangle', startFreq: 520, endFreq: 210, duration: 0.36, gain: 0.24 });
+    this._tone({ type: 'sine', startFreq: 980, endFreq: 740, duration: 0.42, gain: 0.16, delay: 0.03 });
+    this._noiseBurst({ duration: 0.44, filterType: 'bandpass', startFreq: 1400, endFreq: 220, q: 0.9, gain: 0.42 });
+  }
+
+  playBossRedWarning() {
+    if (!this._ready()) return;
+    // Distinct urgent double-pulse warning for unblockable slam
+    this._tone({ type: 'sawtooth', startFreq: 240, endFreq: 170, duration: 0.18, gain: 0.2 });
+    this._tone({ type: 'sawtooth', startFreq: 300, endFreq: 195, duration: 0.24, gain: 0.22, delay: 0.16 });
+  }
+
+  playBossProjectile() {
+    if (!this._ready()) return;
+    this._noiseBurst({ duration: 0.28, filterType: 'bandpass', startFreq: 1600, endFreq: 420, q: 1.5, gain: 0.28 });
+    this._tone({ type: 'sawtooth', startFreq: 340, endFreq: 120, duration: 0.26, gain: 0.16 });
+  }
+
+  playBossInterrupt() {
+    if (!this._ready()) return;
+    this._tone({ type: 'sine', startFreq: 880, endFreq: 1320, duration: 0.34, gain: 0.26 });
+    this._tone({ type: 'triangle', startFreq: 210, endFreq: 68, duration: 0.3, gain: 0.35 });
+    this._noiseBurst({ duration: 0.22, filterType: 'highpass', startFreq: 2400, endFreq: 900, q: 1.3, gain: 0.3 });
+  }
+
+  playBossStagger() {
+    if (!this._ready()) return;
+    this._tone({ type: 'sine', startFreq: 98, endFreq: 32, duration: 0.48, gain: 0.5 });
+    this._tone({ type: 'triangle', startFreq: 440, endFreq: 290, duration: 0.45, gain: 0.2 });
+  }
+
+  playBossVictory() {
+    if (!this._ready()) return;
+    // Deep percussion boom + heroic brass fifths + crystalline triumph chime
+    this._tone({ type: 'sine', startFreq: 110, endFreq: 36, duration: 0.7, gain: 0.55 });
+    this._noiseBurst({ duration: 0.45, filterType: 'lowpass', startFreq: 900, endFreq: 140, q: 0.8, gain: 0.36 });
+
+    // Brass fanfare notes (D3 -> A3 -> D4 -> F#4 / A4)
+    this._tone({ type: 'sawtooth', startFreq: 146.8, endFreq: 146.8, duration: 0.45, gain: 0.14, delay: 0.05, attack: 0.04 });
+    this._tone({ type: 'sawtooth', startFreq: 220.0, endFreq: 220.0, duration: 0.55, gain: 0.15, delay: 0.22, attack: 0.04 });
+    this._tone({ type: 'sawtooth', startFreq: 293.7, endFreq: 293.7, duration: 1.05, gain: 0.18, delay: 0.42, attack: 0.05 });
+    this._tone({ type: 'triangle', startFreq: 440.0, endFreq: 440.0, duration: 1.1, gain: 0.22, delay: 0.44, attack: 0.05 });
+    this._tone({ type: 'sine', startFreq: 880.0, endFreq: 880.0, duration: 1.25, gain: 0.16, delay: 0.48, attack: 0.02 });
+    this._tone({ type: 'sine', startFreq: 1174.7, endFreq: 1174.7, duration: 1.2, gain: 0.12, delay: 0.58, attack: 0.02 });
+  }
+
+  // ---- Phase 3 ----
+
+  /** Deep rhythmic war-drum pulse for the Boss fight. Tempo rises as the Boss weakens. */
+  setBossDrums(on, intensity = 0) {
+    this._drumIntensity = Math.max(0, Math.min(1, intensity));
+    if (on && !this._drumTimer) {
+      this._drumNext = 0;
+      this._drumBeat = 0;
+      this._drumTimer = setInterval(() => this._scheduleDrums(), 90);
+    } else if (!on && this._drumTimer) {
+      clearInterval(this._drumTimer);
+      this._drumTimer = null;
+    }
+  }
+
+  _scheduleDrums() {
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    if (this._drumNext < now) this._drumNext = now + 0.05;
+    const eighth = 60 / (74 + 34 * this._drumIntensity) / 2;
+    while (this._drumNext < now + 0.28) {
+      const vel = DRUM_PATTERN[this._drumBeat % DRUM_PATTERN.length];
+      if (vel > 0) this._drumHit(vel, this._drumNext - now);
+      this._drumNext += eighth;
+      this._drumBeat++;
+    }
+  }
+
+  _drumHit(vel, delay) {
+    if (!this._ready()) return;
+    if (vel >= 0.8) {
+      this._tone({ type: 'sine', startFreq: 92, endFreq: 38, duration: 0.34, gain: 0.46 * vel, delay });
+      this._noiseBurst({ duration: 0.16, filterType: 'lowpass', startFreq: 240, endFreq: 90, q: 0.8, gain: 0.16 * vel, delay });
+    } else {
+      this._tone({ type: 'sine', startFreq: 150, endFreq: 84, duration: 0.22, gain: 0.26 * vel, delay });
+      this._noiseBurst({ duration: 0.09, filterType: 'bandpass', startFreq: 420, endFreq: 200, q: 1.0, gain: 0.07 * vel, delay });
+    }
+  }
+
+  playLockOn() {
+    if (!this._ready()) return;
+    this._tone({ type: 'triangle', startFreq: 520, endFreq: 880, duration: 0.09, gain: 0.16 });
+    this._tone({ type: 'sine', startFreq: 1040, endFreq: 1040, duration: 0.12, gain: 0.08, delay: 0.04 });
+  }
+
+  playLockOff() {
+    if (!this._ready()) return;
+    this._tone({ type: 'triangle', startFreq: 520, endFreq: 300, duration: 0.1, gain: 0.12 });
+  }
+
+  playExecutePrompt() {
+    if (!this._ready()) return;
+    this._tone({ type: 'triangle', startFreq: 1568, endFreq: 1568, duration: 0.14, gain: 0.12 });
+    this._tone({ type: 'sine', startFreq: 2093, endFreq: 2093, duration: 0.16, gain: 0.07, delay: 0.05 });
+  }
+
+  playFinisher() {
+    if (!this._ready()) return;
+    // Heavy overhead cleave: sub-bass boom + rending noise + fire-frost shimmer
+    this._tone({ type: 'sine', startFreq: 96, endFreq: 26, duration: 0.7, gain: 0.66 });
+    this._tone({ type: 'sawtooth', startFreq: 260, endFreq: 70, duration: 0.42, gain: 0.26 });
+    this._noiseBurst({ duration: 0.42, filterType: 'bandpass', startFreq: 2800, endFreq: 260, q: 0.9, gain: 0.46 });
+    this._tone({ type: 'sine', startFreq: 1320, endFreq: 1980, duration: 0.5, gain: 0.14, delay: 0.04 });
+    this._tone({ type: 'triangle', startFreq: 880, endFreq: 1320, duration: 0.5, gain: 0.12, delay: 0.08 });
+  }
+
+  playEmberPickup() {
+    if (!this._ready()) return;
+    const f = 1300 + Math.random() * 520;
+    this._tone({ type: 'sine', startFreq: f, endFreq: f * 1.15, duration: 0.1, gain: 0.07 });
+  }
+
+  playHealOrb() {
+    if (!this._ready()) return;
+    this._tone({ type: 'sine', startFreq: 520, endFreq: 780, duration: 0.22, gain: 0.18 });
+    this._tone({ type: 'sine', startFreq: 780, endFreq: 1170, duration: 0.26, gain: 0.13, delay: 0.08 });
+  }
+
+  playUpgrade() {
+    if (!this._ready()) return;
+    // Anvil strike + warm ring
+    this._tone({ type: 'square', startFreq: 330, endFreq: 300, duration: 0.2, gain: 0.14 });
+    this._tone({ type: 'triangle', startFreq: 990, endFreq: 940, duration: 0.5, gain: 0.2 });
+    this._tone({ type: 'sine', startFreq: 1485, endFreq: 1470, duration: 0.45, gain: 0.1, delay: 0.03 });
+    this._noiseBurst({ duration: 0.1, filterType: 'highpass', startFreq: 2600, endFreq: 1200, q: 1.4, gain: 0.2 });
+  }
+}
+
