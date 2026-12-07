@@ -1,11 +1,21 @@
 import * as THREE from 'three';
 import { buildEnvironment } from './environment.js';
 import { VFXManager } from './vfx.js';
-import { Player } from './player.js';
+import { Player, HERO_SKINS, AXE_CATALOG, AXE_ORDER, AXE_LEVEL_COSTS } from './player.js';
 import { EnemyManager } from './enemies.js';
 import { SoundEngine } from './audio.js';
 import { ControlsManager } from './controls.js';
 import { PickupManager } from './pickups.js';
+import { SpectralCompanion } from './companion.js';
+
+const ACHIEVEMENTS = [
+  { id: 'first_titan', icon: '👑', title: 'First Titan Slain', desc: 'Defeat the Ignis Frost Titan' },
+  { id: 'parry_master', icon: '🛡', title: 'Parry Master', desc: 'Land 10 career Golden Parries' },
+  { id: 'max_axe', icon: '⚒', title: 'Master Blacksmith', desc: 'Upgrade your Axe to Level 5' },
+  { id: 'godlike_combo', icon: '🔥', title: 'GODLIKE Combo', desc: 'Reach a 28+ hit GODLIKE streak' },
+  { id: 'boss_rush_champ', icon: '⚔', title: 'Boss Rush Champion', desc: 'Conquer all 3 bosses in Boss Rush' },
+  { id: 'arsenal_collector', icon: '🪓', title: 'Mythic Arsenal', desc: 'Unlock all 4 Legendary Axes' }
+];
 
 const _proj = new THREE.Vector3();
 const _focusPos = new THREE.Vector3();
@@ -108,6 +118,10 @@ export class Game {
     this.env = buildEnvironment(this.scene);
     this.vfx = new VFXManager(this.scene, dom.worldOverlay);
     this.player = new Player(this.scene, this.vfx, this.audio);
+    this.player.setSkin(this.records.equippedSkin || 'spartan');
+    this.player.setAxeLoadout(this.records.equippedAxe || 'leviathan', this.records.axeLevel || 1);
+
+    this.companion = new SpectralCompanion(this.scene, this.vfx, this.audio);
     this.enemies = new EnemyManager(this.scene, this.vfx, dom.worldOverlay);
     this.controls = new ControlsManager(this.renderer.domElement, dom);
 
@@ -166,6 +180,10 @@ export class Game {
     this.endlessMode = false;
     this.bossVictoryPending = false;
     this.victorySlowMoTimer = 0;
+    this.killCamTimer = 0;
+    this._comboKillCamFired = false;
+    this._forgeReturnMode = 'menu';
+    this._achToastTimer = null;
     this.radarCtx = dom.radarCanvas ? dom.radarCanvas.getContext('2d') : null;
 
     window.addEventListener('resize', () => this._onResize());
@@ -182,6 +200,14 @@ export class Game {
       bestBossRushTime: null,
       highScore: 0,
       totalKills: 0,
+      totalParries: 0,
+      bankEmbers: 0,
+      axeLevel: 1,
+      equippedAxe: 'leviathan',
+      unlockedAxes: ['leviathan'],
+      equippedSkin: 'spartan',
+      unlockedSkins: ['spartan'],
+      achievements: {},
       difficulty: 'warrior',
       haptics: true
     };
@@ -189,7 +215,13 @@ export class Game {
       const raw = window.localStorage.getItem(RECORDS_KEY);
       if (!raw) return fallback;
       const parsed = JSON.parse(raw);
-      return { ...fallback, ...parsed };
+      return {
+        ...fallback,
+        ...parsed,
+        unlockedAxes: Array.isArray(parsed.unlockedAxes) && parsed.unlockedAxes.length ? parsed.unlockedAxes : ['leviathan'],
+        unlockedSkins: Array.isArray(parsed.unlockedSkins) && parsed.unlockedSkins.length ? parsed.unlockedSkins : ['spartan'],
+        achievements: parsed.achievements && typeof parsed.achievements === 'object' ? parsed.achievements : {}
+      };
     } catch {
       return fallback;
     }
@@ -269,10 +301,289 @@ export class Game {
     this.dom.gameoverScreen.classList.add('hidden');
     this.dom.victoryScreen.classList.add('hidden');
     this.dom.shrineScreen.classList.add('hidden');
+    this.dom.forgeScreen?.classList.add('hidden');
     this.dom.rearThreat?.classList.add('hidden');
     this.dom.startScreen.classList.remove('hidden');
     this._syncRecordsUI();
     this.syncSettingsUI();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Forge & Armory (Axe Lv.1-5, 4 Unlockable Axes, 3 Armor Skins, Achievements)
+  // ---------------------------------------------------------------------------
+
+  openForge() {
+    if (this.mode === 'forge') return;
+    this._forgeReturnMode = this.mode;
+    this.mode = 'forge';
+    this.controls.setGameplayActive(false);
+    this.audio.setBossDrums(false);
+    this.dom.startScreen.classList.add('hidden');
+    this.dom.shrineScreen.classList.add('hidden');
+    this.dom.pauseScreen.classList.add('hidden');
+    this.dom.reticle.classList.add('hidden');
+    this._renderForgeUI();
+    this.dom.forgeScreen?.classList.remove('hidden');
+  }
+
+  closeForge() {
+    if (this.mode !== 'forge') return;
+    this.dom.forgeScreen?.classList.add('hidden');
+    const prev = this._forgeReturnMode || 'menu';
+    this.mode = prev;
+    if (prev === 'menu') {
+      this.dom.startScreen.classList.remove('hidden');
+      this._syncRecordsUI();
+    } else if (prev === 'shrine') {
+      this._refreshShrine();
+      this.dom.shrineScreen.classList.remove('hidden');
+    } else if (prev === 'playing') {
+      this.dom.reticle.classList.remove('hidden');
+      this.controls.setGameplayActive(true);
+      this.controls.requestPointerLockIfDesktop();
+      this.lastTime = performance.now();
+    } else if (prev === 'paused') {
+      this.dom.pauseScreen.classList.remove('hidden');
+    }
+    this._syncHud();
+  }
+
+  _spendBankEmbers(cost) {
+    if ((this.records.bankEmbers || 0) < cost) return false;
+    this.records.bankEmbers -= cost;
+    // Also deduct from current run embers up to available so Shrine & Forge stay harmonious
+    this.embers = Math.max(0, Math.min(this.embers, this.records.bankEmbers));
+    this._saveRecords();
+    return true;
+  }
+
+  upgradeAxeLevel() {
+    const lv = this.records.axeLevel || 1;
+    if (lv >= 5) return false;
+    const cost = AXE_LEVEL_COSTS[lv];
+    if (!this._spendBankEmbers(cost)) return false;
+
+    this.records.axeLevel = lv + 1;
+    this.player.setAxeLoadout(this.records.equippedAxe, this.records.axeLevel);
+    this.audio.playUpgrade();
+    this.vfx.spawnBurst(this.player.position.clone().add(new THREE.Vector3(0, 1.35, 0)), 22, 'gold', 7);
+    if (this.records.axeLevel >= 5) {
+      this._unlockAchievement('max_axe');
+    }
+    this._saveRecords();
+    this._renderForgeUI();
+    this._syncHud();
+    return true;
+  }
+
+  selectOrBuyAxe(axeId) {
+    const def = AXE_CATALOG[axeId];
+    if (!def) return false;
+    const unlocked = this.records.unlockedAxes.includes(axeId);
+    if (!unlocked) {
+      if (!this._spendBankEmbers(def.cost)) return false;
+      this.records.unlockedAxes.push(axeId);
+      this.audio.playUpgrade();
+      if (this.records.unlockedAxes.length >= AXE_ORDER.length) {
+        this._unlockAchievement('arsenal_collector');
+      }
+    } else {
+      this.audio.playWeaponSwitch(false);
+    }
+    this.records.equippedAxe = axeId;
+    this.player.setAxeLoadout(axeId, this.records.axeLevel || 1);
+    this.vfx.spawnBurst(this.player.position.clone().add(new THREE.Vector3(0, 1.35, 0)), 18, def.particleKind, 7);
+    this._saveRecords();
+    this._renderForgeUI();
+    this._syncHud();
+    return true;
+  }
+
+  selectOrBuySkin(skinId) {
+    const def = HERO_SKINS[skinId];
+    if (!def) return false;
+    const unlocked = this.records.unlockedSkins.includes(skinId);
+    if (!unlocked) {
+      if (!this._spendBankEmbers(def.cost)) return false;
+      this.records.unlockedSkins.push(skinId);
+      this.audio.playUpgrade();
+    } else {
+      this.audio.playLockOn();
+    }
+    this.records.equippedSkin = skinId;
+    this.player.setSkin(skinId);
+    this.vfx.spawnBurst(this.player.position.clone().add(new THREE.Vector3(0, 1.35, 0)), 20, 'gold', 7);
+    this._saveRecords();
+    this._renderForgeUI();
+    return true;
+  }
+
+  _cycleUnlockedAxe() {
+    const unlocked = this.records.unlockedAxes || ['leviathan'];
+    if (unlocked.length <= 1) {
+      this.vfx.spawnCallout(
+        this.player.position.clone().add(new THREE.Vector3(0, 2.35, 0)),
+        'UNLOCK MORE AXES IN FORGE!',
+        'callout-blocked',
+        0.95
+      );
+      return;
+    }
+    if (this.player.weaponStance === 'blades') {
+      this.player.toggleWeaponStance();
+    }
+    if (this.player.axeState !== 'held') {
+      this.player.axeState = 'held';
+      this.player.worldAxe.visible = false;
+      this.player.recallLine.visible = false;
+      this.player.embeddedEnemy = null;
+    }
+    const idx = unlocked.indexOf(this.records.equippedAxe);
+    const nextId = unlocked[(idx + 1) % unlocked.length];
+    this.records.equippedAxe = nextId;
+    this.player.setAxeLoadout(nextId, this.records.axeLevel || 1);
+    this._saveRecords();
+    const def = AXE_CATALOG[nextId];
+    this.audio.playWeaponSwitch(false);
+    this.vfx.spawnBurst(this.player.position.clone().add(new THREE.Vector3(0, 1.3, 0)), 16, def.particleKind, 7);
+    this.vfx.spawnCallout(
+      this.player.position.clone().add(new THREE.Vector3(0, 2.4, 0)),
+      `${def.shortName} • LV.${this.player.axeLevel}`,
+      'callout-interrupt',
+      0.85
+    );
+  }
+
+  _renderForgeUI() {
+    const embers = this.records.bankEmbers || 0;
+    const lv = this.records.axeLevel || 1;
+    const eqAxe = AXE_CATALOG[this.records.equippedAxe] || AXE_CATALOG.leviathan;
+
+    if (this.dom.forgeEmbers) this.dom.forgeEmbers.textContent = String(embers);
+    if (this.dom.forgeEquippedAxe) {
+      this.dom.forgeEquippedAxe.textContent = `${eqAxe.shortName} • LV.${lv}`;
+    }
+
+    if (this.dom.forgeAxeLvLabel) {
+      this.dom.forgeAxeLvLabel.textContent = `AXE LEVEL ${lv} / 5`;
+    }
+    if (this.dom.forgeAxeLvStats) {
+      const dmgPct = (lv - 1) * 18;
+      const spdPct = (lv - 1) * 10;
+      const stgPct = (lv - 1) * 14;
+      this.dom.forgeAxeLvStats.textContent = `+${dmgPct}% DMG · +${spdPct}% THROW · +${stgPct}% STAGGER`;
+    }
+    const visualDescs = [
+      'Next Upgrade (Lv.2): +18% Damage, +10% Throw Speed & Golden Collar Filigree',
+      'Next Upgrade (Lv.3): +36% Damage, Wider Crescent Edge & Glowing Rune Channels',
+      'Next Upgrade (Lv.4): +54% Damage, Gilded Crown Finial & Twin Rune Gems',
+      'Next Upgrade (Lv.5): +72% Damage, Ascended Halo Ring & Intense Elemental Trails',
+      'MAXIMUM MYTHIC LEVEL REACHED — Full Ascended Runic Halo & Power!'
+    ];
+    if (this.dom.forgeAxeLvVisual) {
+      this.dom.forgeAxeLvVisual.textContent = visualDescs[Math.min(lv - 1, 4)];
+    }
+    if (this.dom.btnUpgradeAxeLevel) {
+      if (lv >= 5) {
+        this.dom.btnUpgradeAxeLevel.textContent = 'MAX LEVEL';
+        this.dom.btnUpgradeAxeLevel.disabled = true;
+      } else {
+        const cost = AXE_LEVEL_COSTS[lv];
+        this.dom.btnUpgradeAxeLevel.textContent = `UPGRADE ✦ ${cost}`;
+        this.dom.btnUpgradeAxeLevel.disabled = embers < cost;
+      }
+    }
+
+    // 4 Legendary Axes Grid
+    if (this.dom.forgeAxeGrid) {
+      this.dom.forgeAxeGrid.innerHTML = '';
+      for (const id of AXE_ORDER) {
+        const a = AXE_CATALOG[id];
+        const unlocked = this.records.unlockedAxes.includes(id);
+        const equipped = this.records.equippedAxe === id;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `forge-item ${equipped ? 'equipped' : ''} ${!unlocked ? 'locked' : ''}`;
+        const badge = equipped ? 'EQUIPPED' : unlocked ? 'EQUIP' : `UNLOCK ✦ ${a.cost}`;
+        btn.innerHTML = `
+          <div class="forge-item-top">
+            <span class="forge-item-name">${a.name}</span>
+            <span class="forge-item-badge">${badge}</span>
+          </div>
+          <div class="forge-item-desc">${a.desc}</div>
+        `;
+        btn.disabled = !unlocked && embers < a.cost;
+        btn.addEventListener('click', () => this.selectOrBuyAxe(id));
+        this.dom.forgeAxeGrid.appendChild(btn);
+      }
+    }
+
+    // 3 Hero Armor Skins Grid
+    if (this.dom.forgeSkinGrid) {
+      this.dom.forgeSkinGrid.innerHTML = '';
+      for (const s of Object.values(HERO_SKINS)) {
+        const unlocked = this.records.unlockedSkins.includes(s.id);
+        const equipped = this.records.equippedSkin === s.id;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `forge-item ${equipped ? 'equipped' : ''} ${!unlocked ? 'locked' : ''}`;
+        const badge = equipped ? 'EQUIPPED' : unlocked ? 'EQUIP' : `UNLOCK ✦ ${s.cost}`;
+        btn.innerHTML = `
+          <div class="forge-item-top">
+            <span class="forge-item-name">${s.name}</span>
+            <span class="forge-item-badge">${badge}</span>
+          </div>
+          <div class="forge-item-desc">${s.desc}</div>
+        `;
+        btn.disabled = !unlocked && embers < s.cost;
+        btn.addEventListener('click', () => this.selectOrBuySkin(s.id));
+        this.dom.forgeSkinGrid.appendChild(btn);
+      }
+    }
+
+    // Career Achievements Grid
+    if (this.dom.forgeAchGrid) {
+      this.dom.forgeAchGrid.innerHTML = '';
+      let count = 0;
+      for (const ach of ACHIEVEMENTS) {
+        const done = Boolean(this.records.achievements?.[ach.id]);
+        if (done) count++;
+        const el = document.createElement('div');
+        el.className = `ach-item ${done ? 'unlocked' : ''}`;
+        el.innerHTML = `
+          <span class="ach-item-icon">${done ? ach.icon : '🔒'}</span>
+          <div class="ach-item-info">
+            <strong>${ach.title}</strong>
+            <span>${ach.desc}</span>
+          </div>
+        `;
+        this.dom.forgeAchGrid.appendChild(el);
+      }
+      if (this.dom.forgeAchCount) {
+        this.dom.forgeAchCount.textContent = `${count}/${ACHIEVEMENTS.length}`;
+      }
+    }
+  }
+
+  _unlockAchievement(id) {
+    if (!this.records.achievements) this.records.achievements = {};
+    if (this.records.achievements[id]) return;
+    const def = ACHIEVEMENTS.find((a) => a.id === id);
+    if (!def) return;
+    this.records.achievements[id] = true;
+    this._saveRecords();
+    this.audio.playAchievement();
+    this.vibrate([20, 24, 34]);
+
+    if (this.dom.achToast) {
+      if (this.dom.achToastTitle) this.dom.achToastTitle.textContent = def.title.toUpperCase();
+      if (this.dom.achToastDesc) this.dom.achToastDesc.textContent = def.desc;
+      this.dom.achToast.classList.remove('hidden');
+      clearTimeout(this._achToastTimer);
+      this._achToastTimer = setTimeout(() => {
+        this.dom.achToast?.classList.add('hidden');
+      }, 3600);
+    }
   }
 
   toggleDummyAttack() {
@@ -289,6 +600,8 @@ export class Game {
     this.player.hp = this.player.maxHp;
     this.player.rage = this.player.maxRage;
     this.player.runicCooldown = 0;
+    this.companion.cooldown = 0;
+    this.env.resetUrns();
     this.audio.playHealOrb();
     this.vfx.spawnBurst(this.player.position.clone().add(new THREE.Vector3(0, 1.2, 0)), 14, 'gold', 6);
     this._syncHud();
@@ -346,9 +659,16 @@ export class Game {
 
     const diffConf = DIFFICULTIES[this.difficulty] || DIFFICULTIES.warrior;
     this.player.reset();
+    this.player.setSkin(this.records.equippedSkin || 'spartan');
+    this.player.setAxeLoadout(this.records.equippedAxe || 'leviathan', this.records.axeLevel || 1);
     this.player.baseParryWindow = diffConf.parryWindow;
+    this.companion.reset();
+    this.env.resetUrns();
     this.enemies.clearAll();
     this.vfx.clearOverlay();
+
+    this.killCamTimer = 0;
+    this._comboKillCamFired = false;
 
     this.cameraYaw = 0;
     this.cameraPitch = 0.21;
@@ -510,10 +830,31 @@ export class Game {
 
   _onShardCollected(value) {
     this.embers += value;
+    if (this.fightMode !== 'training') {
+      this.records.bankEmbers = (this.records.bankEmbers || 0) + value;
+      this._saveRecords();
+    }
     const now = performance.now();
     if (now - this._lastShardSfx > 55) {
       this._lastShardSfx = now;
       this.audio.playEmberPickup();
+    }
+  }
+
+  _onUrnSmashed(urn) {
+    this.audio.playUrnSmash();
+    const pos = urn.position.clone().add(new THREE.Vector3(0, 0.7, 0));
+    this.vfx.spawnBurst(pos, 14, urn.lootType === 'heal' ? 'frost' : 'gold', 6.5, 14);
+    this.vfx.spawnRing(urn.position, {
+      color: urn.lootType === 'heal' ? 0x52ff92 : 0xffc65a,
+      startScale: 0.3,
+      endScale: 2.2,
+      duration: 0.28
+    });
+    if (urn.lootType === 'heal') {
+      this.pickups.spawnHealthOrbs(pos, 1, 20);
+    } else {
+      this.pickups.spawnShards(pos, 6, 1);
     }
   }
 
@@ -805,6 +1146,18 @@ export class Game {
     this.comboTimer = this.comboMaxTime;
     if (this.combo > this.waveBestCombo) this.waveBestCombo = this.combo;
     if (this.combo > this.runBestCombo) this.runBestCombo = this.combo;
+
+    // Cinematic 0.35s slow-mo zoom milestone at 25+ hit combo!
+    if (this.combo >= 25 && !this._comboKillCamFired) {
+      this._comboKillCamFired = true;
+      this.killCamTimer = Math.max(this.killCamTimer, 0.35);
+      this.zoomPulse = Math.max(this.zoomPulse, 1.12);
+      this.parryFlashTimer = Math.max(this.parryFlashTimer, 0.22);
+      this.vfx.spawnCallout(this.player.position.clone().add(new THREE.Vector3(0, 2.6, 0)), '25+ UNSTOPPABLE!', 'callout-crit', 1.0);
+    }
+    if (this.combo >= 28) {
+      this._unlockAchievement('godlike_combo');
+    }
   }
 
   _addScore(pts) {
@@ -819,6 +1172,7 @@ export class Game {
   _beginWave(waveNum) {
     this.wave = waveNum;
     this.waveBestCombo = 0;
+    this.env.resetUrns();
     const diff = DIFFICULTIES[this.difficulty] || DIFFICULTIES.warrior;
 
     if (this.fightMode === 'training') {
@@ -921,10 +1275,79 @@ export class Game {
     return _aimTargetOut.copy(origin).addScaledVector(_aimDir, 24);
   }
 
+  _applyAxeElementalPassive(axeId, target, isHeavy, isThrow) {
+    if (!target || !target.isAlive()) return;
+    if (axeId === 'leviathan') {
+      // Leviathan Frost Axe: chills on heavy/throw (-35% speed), shatters chilled foes for +22% bonus!
+      if (isHeavy || isThrow) {
+        target.applyChill?.(3.8);
+        this.vfx.spawnBurst(target.position.clone().add(new THREE.Vector3(0, 1.2, 0)), 10, 'frost', 5.5);
+      }
+    } else if (axeId === 'vulcan') {
+      // Vulcan Magma Greataxe: Burning DoT + Fiery Explosion on Axe Throw!
+      target.applyBurn?.(3.5, 12 + this.player.axeLevel * 2);
+      if (isThrow) {
+        const expPos = target.position.clone().add(new THREE.Vector3(0, 0.8, 0));
+        this.vfx.spawnBurst(expPos, 24, 'orange', 9.5, 12);
+        this.vfx.spawnRing(target.position, { color: 0xff5a18, startScale: 0.6, endScale: 4.5, duration: 0.36 });
+        this.audio.playHeavySlam();
+        for (const other of this.enemies.enemies) {
+          if (other === target || !other.isAlive()) continue;
+          if (other.position.distanceTo(target.position) <= 4.0) {
+            const splashRes = other.takeHit({
+              attackerPos: target.position,
+              damage: Math.round(24 * this.player.axeLevelDamageMult),
+              stagger: 22,
+              breaksGuard: true,
+              knockback: 2.6,
+              isHeavy: true,
+              audio: this.audio
+            });
+            other.applyBurn?.(3.5, 12);
+            if (splashRes.outcome === 'killed') this._onEnemyKilled(other);
+          }
+        }
+      }
+    } else if (axeId === 'stormbreaker') {
+      // Stormbreaker Thunder Axe: Chains electric lightning arcs to up to 2 nearby enemies!
+      const origin = target.position.clone().add(new THREE.Vector3(0, target.chestY || 1.2, 0));
+      let chained = 0;
+      for (const other of this.enemies.enemies) {
+        if (other === target || !other.isAlive() || chained >= 2) continue;
+        if (other.position.distanceTo(target.position) <= 8.0) {
+          chained++;
+          const dest = other.position.clone().add(new THREE.Vector3(0, other.chestY || 1.2, 0));
+          this.vfx.spawnLightningArc(origin, dest, 0x9cf7ff);
+          this.vfx.spawnBurst(dest, 10, 'electric', 6);
+          const arcRes = other.takeHit({
+            attackerPos: target.position,
+            damage: Math.round(16 * this.player.axeLevelDamageMult),
+            stagger: 26,
+            breaksGuard: true,
+            knockback: 1.0,
+            isHeavy: false,
+            audio: this.audio
+          });
+          if (arcRes.outcome === 'killed') this._onEnemyKilled(other);
+        }
+      }
+      if (chained > 0) this.audio.playLightningChain();
+    } else if (axeId === 'obsidian') {
+      // Obsidian Soul-Cleaver: Restores +4 HP per melee hit!
+      if (!isThrow && this.player.isAlive()) {
+        this.player.hp = Math.min(this.player.maxHp, this.player.hp + 4);
+      }
+    }
+  }
+
   _resolveMeleeStrike(strike) {
     let hitCount = 0;
     let brokeGuard = false;
     const pPos = this.player.position;
+
+    // Smash any destructible temple urns caught in the weapon swing arc!
+    const swingCenter = pPos.clone().add(new THREE.Vector3(strike.fwdX * 1.8, 0, strike.fwdZ * 1.8));
+    this.env.hitUrnsInRadius(swingCenter, strike.range * 0.65, (u) => this._onUrnSmashed(u));
 
     for (const enemy of this.enemies.enemies) {
       if (!enemy.isAlive()) continue;
@@ -936,11 +1359,21 @@ export class Game {
       const dot = (dx / dist) * strike.fwdX + (dz / dist) * strike.fwdZ;
       if (dot < strike.arcDot && dist > 1.35) continue;
 
+      // Elemental bonus damage modifiers (Frost shatter +22%, Obsidian staggered crit +45%)
+      let dmg = strike.dmg;
+      if (strike.weapon === 'axe' && strike.axeId === 'leviathan' && enemy.chillTimer > 0) {
+        dmg = Math.round(dmg * 1.22);
+      } else if (strike.weapon === 'axe' && strike.axeId === 'obsidian' && (enemy.state === 'stunned' || enemy.state === 'stagger')) {
+        dmg = Math.round(dmg * 1.45);
+      }
+
+      const breaksGuard = strike.heavy || (strike.weapon === 'axe' && strike.axeId === 'stormbreaker');
+
       const res = enemy.takeHit({
         attackerPos: pPos,
-        damage: strike.dmg,
+        damage: dmg,
         stagger: strike.stagger,
-        breaksGuard: strike.heavy,
+        breaksGuard,
         knockback: strike.heavy ? 3.1 : 1.4,
         isHeavy: strike.heavy,
         audio: this.audio
@@ -955,6 +1388,9 @@ export class Game {
           this.player.addRage(strike.heavy ? 12 : 7);
           if (this.player.rageActive) {
             this.player.hp = Math.min(this.player.maxHp, this.player.hp + 5);
+          }
+          if (strike.weapon === 'axe') {
+            this._applyAxeElementalPassive(strike.axeId, enemy, strike.heavy, false);
           }
           if (res.outcome === 'killed') {
             this._onEnemyKilled(enemy);
@@ -988,11 +1424,21 @@ export class Game {
     // Defeated enemies drop glowing Ember Shards that magnetize to the player
     this.pickups.spawnShards(enemy.position, enemy.isBoss ? 22 : enemy.isBrute ? 6 : 3);
 
+    if (enemy.isBoss) {
+      // Brief 0.35s cinematic Kill-Cam zoom on every Boss killing blow!
+      this.killCamTimer = Math.max(this.killCamTimer, 0.35);
+      this.zoomPulse = Math.max(this.zoomPulse, 1.15);
+      if (enemy.variant === 'titan' || enemy.name === 'IGNIS FROST TITAN') {
+        this._unlockAchievement('first_titan');
+      }
+    }
+
     const isFinalCampaignBoss = this.fightMode === 'campaign' && enemy.isBoss && !this.endlessMode;
     const isFinalBossRush = this.fightMode === 'bossrush' && this.wave >= BOSS_RUSH_ORDER.length && enemy.isBoss;
 
     if ((isFinalCampaignBoss || isFinalBossRush) && !this.bossVictoryPending) {
       if (isFinalBossRush) {
+        this._unlockAchievement('boss_rush_champ');
         if (!this.records.bestBossRushTime || this.runTime < this.records.bestBossRushTime) {
           this.records.bestBossRushTime = this.runTime;
           this._saveRecords();
@@ -1020,11 +1466,15 @@ export class Game {
     const rageBonus = this.player.rageActive ? 1.5 : 1.0;
     const rageStagger = this.player.rageActive ? 1.5 : 1.0;
     const baseDmg = mode === 'throw' ? 34 : mode === 'recall' ? 22 : 16;
-    const stagger = Math.round((mode === 'throw' ? 42 : 28) * rageStagger);
+    const stagger = Math.round((mode === 'throw' ? 42 : 28) * rageStagger * this.player.axeLevelStaggerMult);
+
+    let dmg = Math.round(baseDmg * rageBonus * this.player.damageMult * this.player.axeLevelDamageMult);
+    if (this.player.axeId === 'leviathan' && enemy.chillTimer > 0) dmg = Math.round(dmg * 1.22);
+    if (this.player.axeId === 'obsidian' && (enemy.state === 'stunned' || enemy.state === 'stagger')) dmg = Math.round(dmg * 1.45);
 
     const res = enemy.takeHit({
       attackerPos: this.player.position,
-      damage: Math.round(baseDmg * rageBonus * this.player.damageMult),
+      damage: dmg,
       stagger,
       breaksGuard: true,
       knockback: 2.0,
@@ -1040,8 +1490,29 @@ export class Game {
       if (this.player.rageActive) {
         this.player.hp = Math.min(this.player.maxHp, this.player.hp + 5);
       }
+      this._applyAxeElementalPassive(this.player.axeId, enemy, true, mode === 'throw');
       this.hitStopTimer = Math.max(this.hitStopTimer, 0.042);
       this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.32);
+      if (res.outcome === 'killed') {
+        this._onEnemyKilled(enemy);
+      }
+    }
+  }
+
+  _resolveCompanionHit(enemy, wolfPos) {
+    const res = enemy.takeHit({
+      attackerPos: wolfPos,
+      damage: Math.round(22 * this.player.damageMult),
+      stagger: 32,
+      breaksGuard: true,
+      knockback: 1.5,
+      isHeavy: false,
+      audio: this.audio
+    });
+    if (res.outcome !== 'ignored') {
+      this._bumpCombo(1);
+      this._addScore(Math.max(20, res.damageApplied));
+      this.player.addRage(5);
       if (res.outcome === 'killed') {
         this._onEnemyKilled(enemy);
       }
@@ -1105,6 +1576,13 @@ export class Game {
 
   _triggerParryEffects() {
     this.parries++;
+    if (this.fightMode !== 'training') {
+      this.records.totalParries = (this.records.totalParries || 0) + 1;
+      this._saveRecords();
+      if (this.records.totalParries >= 10) {
+        this._unlockAchievement('parry_master');
+      }
+    }
     this._bumpCombo(1);
     this._addScore(180);
     this.hitStopTimer = 0.056;
@@ -1243,6 +1721,44 @@ export class Game {
     this.dom.touchDodge.classList.toggle('on-cd', p.dodgeCooldown > 0);
     if (this.dom.touchDodgeFill) {
       this.dom.touchDodgeFill.style.setProperty('--cd', `${dodgePct}%`);
+    }
+
+    // Axe Level Badge (e.g., LEVIATHAN AXE • LV.3) + Spectral Companion Summon Cooldown
+    const axeDef = p.getActiveAxeDef();
+    if (this.dom.axeLevelBadge) {
+      this.dom.axeLevelBadge.textContent = `${axeDef.shortName} • LV.${p.axeLevel}`;
+    }
+
+    const sumCd = this.companion.cooldown;
+    const sumMax = this.companion.maxCooldown;
+    const sumReady = sumCd <= 0 && !this.companion.active;
+    const sumPct = this.companion.active
+      ? Math.round((this.companion.life / this.companion.duration) * 100)
+      : sumReady
+        ? 100
+        : Math.round(((sumMax - sumCd) / sumMax) * 100);
+    if (this.dom.summonChip) {
+      this.dom.summonChip.classList.toggle('ready', sumReady || this.companion.active);
+      if (this.dom.summonChipFill) this.dom.summonChipFill.style.width = `${sumPct}%`;
+      if (this.dom.summonChipText) {
+        this.dom.summonChipText.textContent = this.companion.active
+          ? `WOLF ${Math.ceil(this.companion.life)}s`
+          : sumReady
+            ? 'WOLF [4/Z]'
+            : `WOLF ${Math.ceil(sumCd)}s`;
+      }
+    }
+    if (this.dom.touchSummon) {
+      this.dom.touchSummon.classList.toggle('ready', sumReady || this.companion.active);
+      this.dom.touchSummon.classList.toggle('on-cd', !sumReady && !this.companion.active);
+      if (this.dom.touchSummonFill) this.dom.touchSummonFill.style.setProperty('--cd', `${sumPct}%`);
+      if (this.dom.touchSummonLabel) {
+        this.dom.touchSummonLabel.textContent = this.companion.active
+          ? `${Math.ceil(this.companion.life)}s`
+          : sumReady
+            ? 'SUMMON'
+            : `${Math.ceil(sumCd)}s`;
+      }
     }
 
     // Dual Weapon Stance HUD + Dynamic Throw/Recall/Grapple Button
@@ -1483,12 +1999,24 @@ export class Game {
       const rawDt = Math.min(0.05, Math.max(0.001, (now - this.lastTime) / 1000));
       this.lastTime = now;
 
-      if (this.mode === 'menu') {
+      if (this.mode === 'menu' || this.mode === 'forge') {
         this.elapsed += rawDt;
         this.env.update(rawDt, this.elapsed);
-        // Gentle idle camera orbit preview on start screen
-        this.cameraYaw = Math.sin(this.elapsed * 0.18) * 0.35;
-        this._updateCamera(rawDt, false);
+        this.player._animateCharacter(rawDt);
+        if (this.mode === 'forge') {
+          // Close-up front-facing 3D showcase of the warrior's armor skin, flowing cape & leveled axe!
+          const pPos = this.player.position;
+          const angle = this.elapsed * 0.45;
+          this.camera.position.lerp(
+            new THREE.Vector3(pPos.x + Math.sin(angle) * 3.1, pPos.y + 1.55, pPos.z - Math.cos(angle) * 3.1),
+            Math.min(1, rawDt * 6)
+          );
+          this.camera.lookAt(pPos.x, pPos.y + 1.18, pPos.z);
+        } else {
+          // Gentle idle camera orbit preview on start screen
+          this.cameraYaw = Math.sin(this.elapsed * 0.18) * 0.35;
+          this._updateCamera(rawDt, false);
+        }
         this.renderer.render(this.scene, this.camera);
         return;
       }
@@ -1546,12 +2074,22 @@ export class Game {
         if (input.weapon) {
           const newStance = this.player.toggleWeaponStance();
           if (newStance) {
+            const axeDef = this.player.getActiveAxeDef();
             this.vfx.spawnCallout(
               this.player.position.clone().add(new THREE.Vector3(0, 2.35, 0)),
-              newStance === 'blades' ? 'TWIN BLADES OF ASH' : 'FROST LEVIATHAN AXE',
+              newStance === 'blades' ? 'TWIN BLADES OF ASH' : `${axeDef.shortName} • LV.${this.player.axeLevel}`,
               newStance === 'blades' ? 'callout-heavy' : 'callout-interrupt',
               0.75
             );
+          }
+        }
+        if (input.nextAxe) {
+          this._cycleUnlockedAxe();
+        }
+        if (input.summon) {
+          if (this.companion.triggerSummon(this.player.position, this.player.yaw)) {
+            this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.3);
+            this.vibrate([22]);
           }
         }
         if (input.execute && this._tryExecute()) {
@@ -1581,7 +2119,7 @@ export class Game {
         return;
       }
 
-      // Dramatic slow-motion finisher impact on Boss defeat or Stun Execute
+      // Dramatic slow-motion finisher impact on Boss defeat, Kill-Cam, or Stun Execute
       let simDt = rawDt;
       if (this.victorySlowMoTimer > 0) {
         this.victorySlowMoTimer -= rawDt;
@@ -1592,6 +2130,10 @@ export class Game {
           this._triggerVictory();
           return;
         }
+      } else if (this.killCamTimer > 0) {
+        this.killCamTimer -= rawDt;
+        simDt = rawDt * 0.25;
+        this.runTime += rawDt;
       } else if (this.finisherTimer > 0) {
         this.finisherTimer -= rawDt;
         simDt = rawDt * 0.45;
@@ -1608,17 +2150,32 @@ export class Game {
 
       if (this.comboTimer > 0) {
         this.comboTimer -= simDt;
-        if (this.comboTimer <= 0) this.combo = 0;
+        if (this.comboTimer <= 0) {
+          this.combo = 0;
+          this._comboKillCamFired = false;
+        }
       }
 
       const playerCallbacks = {
         onAxeHitEnemy: (enemy, mode) => this._resolveAxeEnemyHit(enemy, mode),
         onChainHitEnemy: (enemy) => this._resolveChainEnemyHit(enemy),
-        onRunicHitEnemy: (enemy) => this._resolveRunicEnemyHit(enemy)
+        onRunicHitEnemy: (enemy) => this._resolveRunicEnemyHit(enemy),
+        onAxeMove: (pos) => this.env.hitUrnsInRadius(pos, 0.85, (u) => this._onUrnSmashed(u)),
+        onRunicWaveMove: (pos) => this.env.hitUrnsInRadius(pos, 1.9, (u) => this._onUrnSmashed(u))
       };
 
       input.lockOn = Boolean(this.lockTarget);
       const playerEvents = this.player.update(simDt, input, this.cameraYaw, this.enemies.enemies, playerCallbacks);
+
+      // Dodge rolling through temple urns smashes them!
+      if (this.player.state === 'dodge') {
+        this.env.hitUrnsInRadius(this.player.position, 1.15, (u) => this._onUrnSmashed(u));
+      }
+
+      // Spectral Frost-Fire Direwolf Companion update
+      this.companion.update(simDt, this.player.position, this.enemies.enemies, {
+        onCompanionHitEnemy: (enemy, wolfPos) => this._resolveCompanionHit(enemy, wolfPos)
+      });
       if (playerEvents.executeStrike) {
         this._resolveExecuteStrike(playerEvents.executeStrike);
       }
@@ -1639,6 +2196,8 @@ export class Game {
 
       const combatCallbacks = {
         audio: this.audio,
+        companionPos: this.companion.active ? this.companion.position : null,
+        onBurnKill: (enemy) => this._onEnemyKilled(enemy),
         onParry: () => this._triggerParryEffects(),
         onBlock: () => {
           this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.2);
@@ -1654,6 +2213,7 @@ export class Game {
           this.hitVignetteTimer = 0.28;
           this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.44);
           this.combo = 0;
+          this._comboKillCamFired = false;
         }
       };
 
@@ -1687,6 +2247,8 @@ export class Game {
           const rankBonus = getStyleRankInfo(this.waveBestCombo);
           if (rankBonus.bonus > 0) {
             this.embers += rankBonus.bonus;
+            this.records.bankEmbers = (this.records.bankEmbers || 0) + rankBonus.bonus;
+            this._saveRecords();
           }
           const healAmt = this.fightMode === 'bossrush' ? 35 : 25;
           const bonusTxt = rankBonus.bonus > 0 ? ` · +${rankBonus.bonus} ${rankBonus.rank} RANK EMBERS` : ' · GATHERING EMBERS';

@@ -33,6 +33,8 @@ export class ControlsManager {
       heavy: false,
       axe: false,
       weapon: false,
+      nextAxe: false,
+      summon: false,
       runic: false,
       lock: false,
       execute: false,
@@ -190,9 +192,11 @@ export class ControlsManager {
       this.el.gfxBtn,
       this.el.muteBtn,
       this.el.touchToggleBtn,
+      this.el.forgeHudBtn,
       this.el.pauseBtn,
       this.el.legendToggleBtn,
       this.el.weaponChip,
+      this.el.axeLevelBadge,
       this.el.dummyAtkBtn,
       this.el.trainingFillBtn,
       this.el.trainingExitBtn
@@ -229,6 +233,10 @@ export class ControlsManager {
         this.queuedActions.axe = true;
       } else if (e.code === 'Digit2' || e.code === 'Numpad2' || e.code === 'KeyC') {
         this.queuedActions.weapon = true;
+      } else if (e.code === 'Digit3' || e.code === 'Numpad3' || e.code === 'KeyV') {
+        this.queuedActions.nextAxe = true;
+      } else if (e.code === 'Digit4' || e.code === 'Numpad4' || e.code === 'KeyZ') {
+        this.queuedActions.summon = true;
       } else if (e.code === 'Digit1' || e.code === 'Numpad1') {
         this.queuedActions.runic = true;
       } else if (e.code === 'Space') {
@@ -538,17 +546,25 @@ export class ControlsManager {
     bindTapBtn(this.el.touchHeavy, 'heavy');
     bindTapBtn(this.el.touchAxe, 'axe');
     bindTapBtn(this.el.touchWeapon, 'weapon');
+    bindTapBtn(this.el.touchNextAxe, 'nextAxe');
+    bindTapBtn(this.el.touchSummon, 'summon');
     bindTapBtn(this.el.touchRunic, 'runic');
     bindTapBtn(this.el.touchDodge, 'dodge');
     bindTapBtn(this.el.touchRage, 'rage');
     bindTapBtn(this.el.touchLock, 'lock');
     bindTapBtn(this.el.touchExecute, 'execute');
 
-    // Also allow clicking the top-left weapon chip to toggle weapon stance!
+    // Also allow clicking the top-left weapon chip & axe badge to switch weapon / cycle unlocked axes!
     if (this.el.weaponChip) {
       this.el.weaponChip.addEventListener('click', (e) => {
         e.stopPropagation();
         if (this.isGameplayActive) this.queuedActions.weapon = true;
+      });
+    }
+    if (this.el.axeLevelBadge) {
+      this.el.axeLevelBadge.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (this.isGameplayActive) this.queuedActions.nextAxe = true;
       });
     }
 
@@ -650,6 +666,8 @@ export class ControlsManager {
       heavy: this.queuedActions.heavy,
       axe: this.queuedActions.axe,
       weapon: this.queuedActions.weapon,
+      nextAxe: this.queuedActions.nextAxe,
+      summon: this.queuedActions.summon,
       runic: this.queuedActions.runic,
       lock: this.queuedActions.lock,
       execute: this.queuedActions.execute,
@@ -664,6 +682,8 @@ export class ControlsManager {
     this.queuedActions.heavy = false;
     this.queuedActions.axe = false;
     this.queuedActions.weapon = false;
+    this.queuedActions.nextAxe = false;
+    this.queuedActions.summon = false;
     this.queuedActions.runic = false;
     this.queuedActions.lock = false;
     this.queuedActions.execute = false;

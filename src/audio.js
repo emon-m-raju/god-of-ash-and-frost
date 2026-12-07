@@ -450,5 +450,35 @@ export class SoundEngine {
     this._tone({ type: 'triangle', startFreq: 620, endFreq: 140, duration: 0.22, gain: 0.32 });
     this._noiseBurst({ duration: 0.2, filterType: 'bandpass', startFreq: 1900, endFreq: 500, q: 1.4, gain: 0.26 });
   }
+
+  playSummonHowl() {
+    if (!this._ready()) return;
+    // Spectral Frost-Fire Direwolf howl + ethereal chord
+    this._tone({ type: 'sine', startFreq: 260, endFreq: 540, duration: 0.35, gain: 0.26, attack: 0.04 });
+    this._tone({ type: 'triangle', startFreq: 540, endFreq: 310, duration: 0.58, gain: 0.24, delay: 0.26 });
+    this._tone({ type: 'sine', startFreq: 880, endFreq: 1320, duration: 0.52, gain: 0.14, delay: 0.06 });
+    this._noiseBurst({ duration: 0.32, filterType: 'bandpass', startFreq: 1400, endFreq: 420, q: 1.6, gain: 0.2 });
+  }
+
+  playLightningChain() {
+    if (!this._ready()) return;
+    this._noiseBurst({ duration: 0.14, filterType: 'highpass', startFreq: 3600, endFreq: 1400, q: 2.2, gain: 0.3 });
+    this._tone({ type: 'sawtooth', startFreq: 1200, endFreq: 280, duration: 0.12, gain: 0.16 });
+  }
+
+  playUrnSmash() {
+    if (!this._ready()) return;
+    this._noiseBurst({ duration: 0.16, filterType: 'bandpass', startFreq: 2800, endFreq: 680, q: 1.3, gain: 0.34 });
+    this._tone({ type: 'triangle', startFreq: 520, endFreq: 190, duration: 0.12, gain: 0.22 });
+    this._tone({ type: 'sine', startFreq: 1620, endFreq: 1980, duration: 0.14, gain: 0.12, delay: 0.05 });
+  }
+
+  playAchievement() {
+    if (!this._ready()) return;
+    const notes = [523.25, 659.25, 783.99, 1046.5];
+    notes.forEach((f, idx) => {
+      this._tone({ type: 'triangle', startFreq: f, endFreq: f, duration: 0.38, gain: 0.2, delay: idx * 0.08 });
+    });
+  }
 }
 

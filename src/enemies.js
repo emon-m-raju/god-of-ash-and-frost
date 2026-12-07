@@ -62,6 +62,10 @@ class Enemy {
     this.guardActive = this.isBrute;
     this.guardBreakTimer = 0;
     this.hitFlashTimer = 0;
+    this.chillTimer = 0;
+    this.burnTimer = 0;
+    this.burnTickTimer = 0;
+    this.burnDps = 12;
     this.deathTimer = 0;
     this.removed = false;
     this.hasShownDamage = this.isTrainingDummy;
@@ -84,6 +88,17 @@ class Enemy {
       { parent: this.leftLeg, w: 0.19, h: 0.66, d: 0.2, y: -0.33 },
       { parent: this.rightLeg, w: 0.19, h: 0.66, d: 0.2, y: -0.33 }
     ]);
+  }
+
+  applyChill(duration = 3.8) {
+    if (!this.isAlive()) return;
+    this.chillTimer = Math.max(this.chillTimer, duration);
+  }
+
+  applyBurn(duration = 3.5, dps = 12) {
+    if (!this.isAlive()) return;
+    this.burnTimer = Math.max(this.burnTimer, duration);
+    this.burnDps = dps;
   }
 
   isWindingUp() {
@@ -549,7 +564,33 @@ class Enemy {
       return;
     }
 
-    if (this.attackCooldown > 0) this.attackCooldown -= dt;
+    // Elemental Status Effects: Frost Chill (-35% speed) & Magma Burn DoT
+    if (this.chillTimer > 0) {
+      this.chillTimer = Math.max(0, this.chillTimer - dt);
+    }
+    if (this.burnTimer > 0) {
+      this.burnTimer = Math.max(0, this.burnTimer - dt);
+      this.burnTickTimer += dt;
+      if (Math.random() < 0.35) {
+        this.vfx.spawnBurst(this.root.position.clone().add(new THREE.Vector3(0, 1.2, 0)), 1, 'orange', 2.4, -3);
+      }
+      if (this.burnTickTimer >= 0.5) {
+        this.burnTickTimer -= 0.5;
+        const burnDmg = Math.max(2, Math.round(this.burnDps * 0.5));
+        this.hp = Math.max(this.isTrainingDummy ? 1 : 0, this.hp - burnDmg);
+        this.hasShownDamage = true;
+        this.vfx.spawnCallout(this.root.position.clone().add(new THREE.Vector3(0, 2.2, 0)), `🔥${burnDmg}`, 'callout-dmg', 0.55);
+        this._syncHudBars();
+        if (this.hp <= 0 && !this.isTrainingDummy) {
+          this._die(callbacks?.audio);
+          callbacks?.onBurnKill?.(this);
+          return;
+        }
+      }
+    }
+
+    const effDt = this.chillTimer > 0 ? dt * 0.65 : dt;
+    if (this.attackCooldown > 0) this.attackCooldown -= effDt;
     if (this.hitFlashTimer > 0) this.hitFlashTimer -= dt;
 
     // Immortal Training Dummy passive regeneration
@@ -574,12 +615,33 @@ class Enemy {
     // Rim glow: hit flash / lock-on / stunned execute-ready pulse
     this.rim.update(dt, this);
 
-    // Material flash on hit
-    this.bodyMat.emissive.setHex(this.hitFlashTimer > 0 ? 0xff7b3b : 0x000000);
-    this.bodyMat.emissiveIntensity = this.hitFlashTimer > 0 ? 0.65 : 0;
+    // Material flash on hit / Chill frost sheen / Burn ember tint
+    if (this.hitFlashTimer > 0) {
+      this.bodyMat.emissive.setHex(0xff7b3b);
+      this.bodyMat.emissiveIntensity = 0.65;
+    } else if (this.chillTimer > 0) {
+      this.bodyMat.emissive.setHex(0x45c8ff);
+      this.bodyMat.emissiveIntensity = 0.45;
+    } else if (this.burnTimer > 0) {
+      this.bodyMat.emissive.setHex(0xff4a10);
+      this.bodyMat.emissiveIntensity = 0.38;
+    } else {
+      this.bodyMat.emissive.setHex(0x000000);
+      this.bodyMat.emissiveIntensity = 0;
+    }
 
-    const toPlayerX = player.position.x - this.root.position.x;
-    const toPlayerZ = player.position.z - this.root.position.z;
+    // Spectral Direwolf aggro draw: regular foes near the wolf turn toward it!
+    let targetPos = player.position;
+    if (!this.isTrainingDummy && callbacks?.companionPos) {
+      const cdx = callbacks.companionPos.x - this.root.position.x;
+      const cdz = callbacks.companionPos.z - this.root.position.z;
+      if (cdx * cdx + cdz * cdz < 7.5 * 7.5) {
+        targetPos = callbacks.companionPos;
+      }
+    }
+
+    const toPlayerX = targetPos.x - this.root.position.x;
+    const toPlayerZ = targetPos.z - this.root.position.z;
     const distToPlayer = Math.hypot(toPlayerX, toPlayerZ) || 0.001;
     const targetYaw = Math.atan2(-toPlayerX, -toPlayerZ);
 
@@ -599,7 +661,7 @@ class Enemy {
         this.state = 'chase';
       }
     } else if (this.state === 'telegraph') {
-      this.stateTimer += dt;
+      this.stateTimer += effDt;
       // Track player gently during first half of telegraph, then lock direction for fair dodging!
       if (this.stateTimer < this.stateDuration * 0.55) {
         this.yaw += shortestAngleDiff(this.yaw, targetYaw) * Math.min(1, dt * 8);

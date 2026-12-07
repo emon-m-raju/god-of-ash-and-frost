@@ -17,6 +17,8 @@ export class VFXManager {
       gold: new THREE.MeshBasicMaterial({ color: 0xffdf78 }),
       orange: new THREE.MeshBasicMaterial({ color: 0xff7b29 }),
       frost: new THREE.MeshBasicMaterial({ color: 0x76ecff }),
+      electric: new THREE.MeshBasicMaterial({ color: 0x9cf9ff }),
+      amethyst: new THREE.MeshBasicMaterial({ color: 0xc96bff }),
       crimson: new THREE.MeshBasicMaterial({ color: 0xff4242 }),
       dust: new THREE.MeshBasicMaterial({ color: 0x9aa2b2 })
     };
@@ -92,6 +94,23 @@ export class VFXManager {
         maxLife: 0.18,
         spinSpeed: 8
       });
+    }
+
+    // Pooled jagged Chain Lightning Arcs (for Stormbreaker Thunder Axe)
+    this.lightningArcs = [];
+    for (let i = 0; i < 6; i++) {
+      const pts = [];
+      for (let k = 0; k < 7; k++) pts.push(new THREE.Vector3());
+      const geo = new THREE.BufferGeometry().setFromPoints(pts);
+      const mat = new THREE.LineBasicMaterial({
+        color: 0x9cf7ff,
+        transparent: true,
+        opacity: 0.95
+      });
+      const line = new THREE.Line(geo, mat);
+      line.visible = false;
+      scene.add(line);
+      this.lightningArcs.push({ line, geo, mat, active: false, life: 0, maxLife: 0.22 });
     }
 
     // Pooled DOM floating combat text
@@ -178,6 +197,27 @@ export class VFXManager {
     s.mesh.visible = true;
   }
 
+  spawnLightningArc(fromPos, toPos, color = 0x9cf7ff) {
+    const arc = this.lightningArcs.find((a) => !a.active) || this.lightningArcs[0];
+    arc.active = true;
+    arc.life = 0;
+    arc.maxLife = 0.22;
+    arc.mat.color.setHex(color);
+    arc.mat.opacity = 1.0;
+
+    const arr = arc.geo.attributes.position.array;
+    const segs = 6;
+    for (let i = 0; i <= segs; i++) {
+      const t = i / segs;
+      const jitter = i === 0 || i === segs ? 0 : 0.42;
+      arr[i * 3] = THREE.MathUtils.lerp(fromPos.x, toPos.x, t) + (Math.random() - 0.5) * jitter;
+      arr[i * 3 + 1] = THREE.MathUtils.lerp(fromPos.y, toPos.y, t) + (Math.random() - 0.5) * jitter + (i > 0 && i < segs ? 0.2 : 0);
+      arr[i * 3 + 2] = THREE.MathUtils.lerp(fromPos.z, toPos.z, t) + (Math.random() - 0.5) * jitter;
+    }
+    arc.geo.attributes.position.needsUpdate = true;
+    arc.line.visible = true;
+  }
+
   spawnCallout(worldPos, text, styleClass = 'callout-dmg', duration = 0.78) {
     const c = this.callouts[this.calloutCursor];
     this.calloutCursor = (this.calloutCursor + 1) % this.callouts.length;
@@ -250,6 +290,19 @@ export class VFXManager {
       const p = s.life / s.maxLife;
       s.mesh.rotation.z += s.spinSpeed * dt;
       s.mat.opacity = 0.9 * (1 - p);
+    }
+
+    // Update chain lightning arcs
+    for (let i = 0; i < this.lightningArcs.length; i++) {
+      const arc = this.lightningArcs[i];
+      if (!arc.active) continue;
+      arc.life += dt;
+      if (arc.life >= arc.maxLife) {
+        arc.active = false;
+        arc.line.visible = false;
+        continue;
+      }
+      arc.mat.opacity = 1 - arc.life / arc.maxLife;
     }
 
     // Update projected 2D callouts

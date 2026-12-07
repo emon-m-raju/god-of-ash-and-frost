@@ -73,6 +73,10 @@ export class BossTitan {
     this.patternIndex = 0;
     this.walkPhase = 0;
     this.hitFlashTimer = 0;
+    this.chillTimer = 0;
+    this.burnTimer = 0;
+    this.burnTickTimer = 0;
+    this.burnDps = 14;
     this.deathTimer = 0;
     this.removed = false;
     this.shownChargeTip = false;
@@ -89,6 +93,17 @@ export class BossTitan {
 
     // Active ranged ember-ice projectile (Pattern C)
     this.projectiles = [];
+  }
+
+  applyChill(duration = 3.2) {
+    if (!this.isAlive()) return;
+    this.chillTimer = Math.max(this.chillTimer, duration);
+  }
+
+  applyBurn(duration = 3.5, dps = 14) {
+    if (!this.isAlive()) return;
+    this.burnTimer = Math.max(this.burnTimer, duration);
+    this.burnDps = dps;
   }
 
   isWindingUp() {
@@ -585,12 +600,44 @@ export class BossTitan {
       return;
     }
 
-    if (this.attackCooldown > 0) this.attackCooldown -= dt;
+    if (this.chillTimer > 0) this.chillTimer = Math.max(0, this.chillTimer - dt);
+    if (this.burnTimer > 0) {
+      this.burnTimer = Math.max(0, this.burnTimer - dt);
+      this.burnTickTimer += dt;
+      if (Math.random() < 0.45) {
+        this.vfx.spawnBurst(this.root.position.clone().add(new THREE.Vector3(0, 2.0, 0)), 1, 'orange', 2.8, -3);
+      }
+      if (this.burnTickTimer >= 0.5) {
+        this.burnTickTimer -= 0.5;
+        const burnDmg = Math.max(3, Math.round(this.burnDps * 0.5));
+        this.hp = Math.max(0, this.hp - burnDmg);
+        this.vfx.spawnCallout(this.root.position.clone().add(new THREE.Vector3(0, 3.2, 0)), `🔥${burnDmg}`, 'callout-dmg', 0.55);
+        if (this.hp <= 0) {
+          this._die(callbacks?.audio);
+          callbacks?.onBurnKill?.(this);
+          return;
+        }
+      }
+    }
+
+    const effDt = this.chillTimer > 0 ? dt * 0.65 : dt;
+    if (this.attackCooldown > 0) this.attackCooldown -= effDt;
     if (this.hitFlashTimer > 0) this.hitFlashTimer -= dt;
 
     this.rim.update(dt, this);
-    this.armorMat.emissive.setHex(this.hitFlashTimer > 0 ? 0xff7b3b : 0x000000);
-    this.armorMat.emissiveIntensity = this.hitFlashTimer > 0 ? 0.55 : 0;
+    if (this.hitFlashTimer > 0) {
+      this.armorMat.emissive.setHex(0xff7b3b);
+      this.armorMat.emissiveIntensity = 0.55;
+    } else if (this.chillTimer > 0) {
+      this.armorMat.emissive.setHex(0x45c8ff);
+      this.armorMat.emissiveIntensity = 0.42;
+    } else if (this.burnTimer > 0) {
+      this.armorMat.emissive.setHex(0xff4a10);
+      this.armorMat.emissiveIntensity = 0.35;
+    } else {
+      this.armorMat.emissive.setHex(0x000000);
+      this.armorMat.emissiveIntensity = 0;
+    }
 
     const toPlayerX = player.position.x - this.root.position.x;
     const toPlayerZ = player.position.z - this.root.position.z;
@@ -614,7 +661,7 @@ export class BossTitan {
       }
     } else if (this.state === 'windup_sweep') {
       // Pattern A: Orange-Gold Heavy Sweep (Parryable)
-      this.stateTimer += dt;
+      this.stateTimer += effDt;
       if (this.stateTimer < this.stateDuration * 0.6) {
         this.yaw += shortestAngleDiff(this.yaw, targetYaw) * Math.min(1, dt * 6);
       }
@@ -674,7 +721,7 @@ export class BossTitan {
       }
     } else if (this.state === 'windup_red_slam') {
       // Pattern B: RED Unblockable Slam / Valkyrie Aerial Sky-Dive (Must Dodge!)
-      this.stateTimer += dt;
+      this.stateTimer += effDt;
       if (this.stateTimer < this.stateDuration * 0.5) {
         this.yaw += shortestAngleDiff(this.yaw, targetYaw) * Math.min(1, dt * 6);
         if (this.variant === 'valkyrie') {

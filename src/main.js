@@ -6,6 +6,9 @@ const dom = {
   rageVignette: document.getElementById('rage-vignette'),
   parryFlash: document.getElementById('parry-flash'),
   rearThreat: document.getElementById('rear-threat-indicator'),
+  achToast: document.getElementById('achievement-toast'),
+  achToastTitle: document.getElementById('ach-toast-title'),
+  achToastDesc: document.getElementById('ach-toast-desc'),
   rotateOverlay: document.getElementById('rotate-overlay'),
   dismissRotateBtn: document.getElementById('btn-dismiss-rotate'),
   worldOverlay: document.getElementById('world-overlay'),
@@ -19,11 +22,15 @@ const dom = {
   rageLabel: document.getElementById('rage-label'),
   rageText: document.getElementById('rage-text'),
   rageFill: document.getElementById('rage-fill'),
+  axeLevelBadge: document.getElementById('axe-level-badge'),
   weaponChip: document.getElementById('weapon-chip'),
   axeChip: document.getElementById('axe-chip'),
   runicChip: document.getElementById('runic-chip'),
   runicChipFill: document.getElementById('runic-chip-fill'),
   runicChipText: document.getElementById('runic-chip-text'),
+  summonChip: document.getElementById('summon-chip'),
+  summonChipFill: document.getElementById('summon-chip-fill'),
+  summonChipText: document.getElementById('summon-chip-text'),
   rageChip: document.getElementById('rage-chip'),
   emberCount: document.getElementById('ember-count'),
 
@@ -50,6 +57,7 @@ const dom = {
   bossHpFill: document.getElementById('boss-hp-fill'),
   bossStunFill: document.getElementById('boss-stun-fill'),
 
+  forgeHudBtn: document.getElementById('btn-forge-hud'),
   gfxBtn: document.getElementById('btn-gfx'),
   muteBtn: document.getElementById('btn-mute'),
   touchToggleBtn: document.getElementById('btn-touch-toggle'),
@@ -73,6 +81,10 @@ const dom = {
   touchWeapon: document.getElementById('touch-weapon'),
   touchWeaponIcon: document.getElementById('touch-weapon-icon'),
   touchWeaponLabel: document.getElementById('touch-weapon-label'),
+  touchNextAxe: document.getElementById('touch-next-axe'),
+  touchSummon: document.getElementById('touch-summon'),
+  touchSummonFill: document.getElementById('touch-summon-fill'),
+  touchSummonLabel: document.getElementById('touch-summon-label'),
   touchRage: document.getElementById('touch-rage'),
   touchExecute: document.getElementById('touch-execute'),
   touchLock: document.getElementById('touch-lock'),
@@ -105,6 +117,7 @@ const dom = {
     training: document.getElementById('mode-training')
   },
   startBtn: document.getElementById('btn-start'),
+  openForgeBtn: document.getElementById('btn-open-forge'),
   startTouchBtn: document.getElementById('btn-start-touch'),
 
   pauseScreen: document.getElementById('pause-screen'),
@@ -146,7 +159,21 @@ const dom = {
     armor: document.getElementById('up-armor'),
     runic: document.getElementById('up-runic')
   },
-  shrineNextBtn: document.getElementById('btn-shrine-next')
+  shrineForgeBtn: document.getElementById('btn-shrine-forge'),
+  shrineNextBtn: document.getElementById('btn-shrine-next'),
+
+  forgeScreen: document.getElementById('forge-screen'),
+  forgeEmbers: document.getElementById('forge-embers'),
+  forgeEquippedAxe: document.getElementById('forge-equipped-axe'),
+  forgeAxeLvLabel: document.getElementById('forge-axe-lv-label'),
+  forgeAxeLvStats: document.getElementById('forge-axe-lv-stats'),
+  forgeAxeLvVisual: document.getElementById('forge-axe-lv-visual'),
+  btnUpgradeAxeLevel: document.getElementById('btn-upgrade-axe-level'),
+  forgeAxeGrid: document.getElementById('forge-axe-grid'),
+  forgeSkinGrid: document.getElementById('forge-skin-grid'),
+  forgeAchCount: document.getElementById('forge-ach-count'),
+  forgeAchGrid: document.getElementById('forge-achievements-grid'),
+  forgeCloseBtn: document.getElementById('btn-forge-close')
 };
 
 const game = new Game(dom);
@@ -201,10 +228,17 @@ dom.trainingFillBtn.addEventListener('click', () => game.fillTrainingResources()
 dom.trainingExitBtn.addEventListener('click', () => game.returnToMenu());
 
 // HUD Utility Buttons
+dom.forgeHudBtn.addEventListener('click', () => game.openForge());
 dom.gfxBtn.addEventListener('click', () => game.toggleQuality());
 dom.muteBtn.addEventListener('click', () => game.toggleMute());
 dom.touchToggleBtn.addEventListener('click', () => game.toggleTouchUI());
 dom.pauseBtn.addEventListener('click', () => game.togglePause());
+
+// Forge & Armory Controls (Title Screen, Shrine, HUD)
+dom.openForgeBtn.addEventListener('click', () => game.openForge());
+dom.shrineForgeBtn.addEventListener('click', () => game.openForge());
+dom.btnUpgradeAxeLevel.addEventListener('click', () => game.upgradeAxeLevel());
+dom.forgeCloseBtn.addEventListener('click', () => game.closeForge());
 
 // Shrine Upgrade Cards & Continue
 for (const [kind, btn] of Object.entries(dom.upCards)) {

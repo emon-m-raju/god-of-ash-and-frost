@@ -22,6 +22,16 @@
   <div id="parry-flash" class="vignette"></div>
   <div id="rear-threat-indicator" class="rear-threat hidden" aria-hidden="true">⚠ ATTACK BEHIND!</div>
 
+  <!-- Career Achievement Unlock Toast -->
+  <div id="achievement-toast" class="achievement-toast hidden" aria-live="polite">
+    <div class="ach-badge">🏆</div>
+    <div class="ach-copy">
+      <div class="ach-tag">ACHIEVEMENT UNLOCKED</div>
+      <div id="ach-toast-title" class="ach-title">FIRST TITAN SLAIN</div>
+      <div id="ach-toast-desc" class="ach-desc">Defeat the Ignis Frost Titan</div>
+    </div>
+  </div>
+
   <!-- Mobile Portrait Orientation Hint (Dismissible) -->
   <div id="rotate-overlay" class="rotate-overlay hidden">
     <div class="rotate-card">
@@ -71,11 +81,16 @@
         </div>
 
         <div class="status-chips">
+          <button id="axe-level-badge" class="chip chip-axe-lv" type="button" title="Cycle Unlocked Axes (3 / V)">LEVIATHAN AXE • LV.1</button>
           <button id="weapon-chip" class="chip chip-weapon" type="button" title="Switch Weapon Stance (2 / C)">🪓 AXE [2/C]</button>
           <div id="axe-chip" class="chip chip-axe">AXE READY [R]</div>
           <div id="runic-chip" class="chip chip-runic ready">
             <span id="runic-chip-fill" class="chip-fill"></span>
             <span id="runic-chip-text" class="chip-label">RUNIC [1]</span>
+          </div>
+          <div id="summon-chip" class="chip chip-summon ready">
+            <span id="summon-chip-fill" class="chip-fill"></span>
+            <span id="summon-chip-text" class="chip-label">WOLF [4/Z]</span>
           </div>
           <div id="rage-chip" class="chip chip-rage hidden">RAGE READY [G]</div>
           <div class="chip ember-pill" title="Ember Shards">✦ <span id="ember-count">0</span></div>
@@ -134,6 +149,7 @@
 
     <!-- Top Right: Utilities -->
     <div class="hud-top-right">
+      <button id="btn-forge-hud" class="icon-btn text-btn" title="Open Forge & Armory">⚒ FORGE</button>
       <button id="btn-gfx" class="icon-btn text-btn" title="Graphics Quality (HIGH / FAST)">GFX: HIGH</button>
       <button id="btn-mute" class="icon-btn" title="Toggle Sound" aria-label="Toggle Sound">🔊</button>
       <button id="btn-touch-toggle" class="icon-btn text-btn" title="Toggle On-Screen Fight Buttons (FULL / MINIMAL)">UI: FULL</button>
@@ -161,6 +177,8 @@
         <div><kbd>W A S D</kbd> / <kbd>Arrows</kbd> Move</div>
         <div><kbd>Mouse</kbd> / <kbd>Q E</kbd> Camera</div>
         <div><kbd>2</kbd> / <kbd>C</kbd> Axe ⇄ Twin Blades</div>
+        <div><kbd>3</kbd> / <kbd>V</kbd> Cycle Unlocked Axes</div>
+        <div><kbd>4</kbd> / <kbd>Z</kbd> Summon Direwolf Spirit</div>
         <div><kbd>LMB</kbd> Light Combo (3/4-Hit)</div>
         <div><kbd>RMB</kbd> / <kbd>F</kbd> Heavy Cleave</div>
         <div><kbd>R</kbd> Throw Axe / Chain Grapple</div>
@@ -186,11 +204,20 @@
         </div>
       </div>
 
-      <!-- Right Action Buttons Cluster (10 Mythic Combat Buttons) -->
+      <!-- Right Action Buttons Cluster (12 Mythic Combat Buttons) -->
       <div class="touch-actions">
         <button id="touch-weapon" class="t-btn t-weapon" data-action="weapon" type="button" title="Switch Frost Axe / Twin Blades (2 / C)">
           <span class="t-icon" id="touch-weapon-icon">🔥</span>
           <span class="t-text" id="touch-weapon-label">BLADES</span>
+        </button>
+        <button id="touch-next-axe" class="t-btn t-next-axe" data-action="nextAxe" type="button" title="Cycle Unlocked Axes (3 / V)">
+          <span class="t-icon">🔄</span>
+          <span class="t-text">NEXT AXE</span>
+        </button>
+        <button id="touch-summon" class="t-btn t-summon ready" data-action="summon" type="button" title="Summon Spectral Direwolf (4 / Z)">
+          <span class="t-cd-ring" id="touch-summon-fill"></span>
+          <span class="t-icon">🐺</span>
+          <span class="t-text" id="touch-summon-label">SUMMON</span>
         </button>
         <button id="touch-rage" class="t-btn t-rage" data-action="rage" type="button">
           <span class="t-icon">🔥</span>
@@ -307,6 +334,7 @@
 
       <div class="modal-actions">
         <button id="btn-start" class="primary-btn">PLAY</button>
+        <button id="btn-open-forge" class="secondary-btn forge-cta">⚒ FORGE &amp; ARMORY</button>
         <button id="btn-start-touch" class="secondary-btn">PLAY (MINIMAL UI)</button>
       </div>
       <p id="file-warning" class="subtitle hidden" style="color:#ffd584;margin-top:12px;">
@@ -418,7 +446,59 @@
         </button>
       </div>
       <div class="modal-actions">
+        <button id="btn-shrine-forge" class="secondary-btn forge-cta">⚒ FORGE &amp; ARMORY</button>
         <button id="btn-shrine-next" class="primary-btn">NEXT WAVE</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Forge & Armory Modal (Axe Leveling, 4 Legendary Axes, 3 Armor Skins, Career Achievements) -->
+  <div id="forge-screen" class="modal-backdrop hidden">
+    <div class="modal-card forge-card">
+      <div class="crest-line">DWARVEN FORGE &amp; ARMORY</div>
+      <h2>FORGE &amp; ARSENAL</h2>
+      <div class="shrine-resources">
+        <span class="shrine-res">✦ EMBER BANK: <strong id="forge-embers">0</strong></span>
+        <span class="shrine-res">🪓 EQUIPPED: <strong id="forge-equipped-axe">LEVIATHAN AXE • LV.1</strong></span>
+      </div>
+
+      <!-- Axe Level Progression (Lv.1 -> Lv.5) -->
+      <div class="forge-section">
+        <div class="forge-sec-title">AXE TEMPERING (LV.1 → LV.5)</div>
+        <div class="axe-level-box">
+          <div class="axe-lv-info">
+            <div class="axe-lv-header">
+              <strong id="forge-axe-lv-label">AXE LEVEL 1 / 5</strong>
+              <span id="forge-axe-lv-stats">+0% DMG · BASE THROW · BASE STAGGER</span>
+            </div>
+            <div id="forge-axe-lv-visual" class="axe-lv-visual">
+              Next Upgrade: +18% Damage, +10% Throw Speed, +14% Stagger &amp; Golden Runic Engravings
+            </div>
+          </div>
+          <button id="btn-upgrade-axe-level" class="primary-btn small-btn" type="button">UPGRADE ✦ 25</button>
+        </div>
+      </div>
+
+      <!-- 4 Unlockable & Switchable Legendary Axes -->
+      <div class="forge-section">
+        <div class="forge-sec-title">LEGENDARY AXES (CYCLE MID-BATTLE WITH 3 / V)</div>
+        <div id="forge-axe-grid" class="forge-grid"></div>
+      </div>
+
+      <!-- 3 Hero Armor Skins -->
+      <div class="forge-section">
+        <div class="forge-sec-title">HERO ARMOR SKINS (LIVE 3D PREVIEW)</div>
+        <div id="forge-skin-grid" class="forge-grid forge-grid-3"></div>
+      </div>
+
+      <!-- Career Achievements -->
+      <div class="forge-section">
+        <div class="forge-sec-title">CAREER ACHIEVEMENTS (<span id="forge-ach-count">0/6</span>)</div>
+        <div id="forge-achievements-grid" class="ach-grid"></div>
+      </div>
+
+      <div class="modal-actions">
+        <button id="btn-forge-close" class="primary-btn">DONE · RETURN</button>
       </div>
     </div>
   </div>

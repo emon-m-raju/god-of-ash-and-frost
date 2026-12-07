@@ -374,6 +374,114 @@ export function buildEnvironment(scene) {
   snowPoints.frustumCulled = false;
   envGroup.add(snowPoints);
 
+  // 10. Destructible Ancient Greek Temple Urns (Drop Health Orbs or Bonus Ember Shards!)
+  const urnClayMat = new THREE.MeshStandardMaterial({
+    color: 0x8b4e34,
+    roughness: 0.72,
+    metalness: 0.14
+  });
+  const urnGoldTrimMat = new THREE.MeshStandardMaterial({
+    color: 0xd4a046,
+    roughness: 0.36,
+    metalness: 0.8
+  });
+  const urnHealGlowMat = new THREE.MeshBasicMaterial({ color: 0x4dff88 });
+  const urnEmberGlowMat = new THREE.MeshBasicMaterial({ color: 0xffb84d });
+
+  // Sculpted Amphora Vase Profile via LatheGeometry
+  const urnPts = [
+    new THREE.Vector2(0.0, 0.0),
+    new THREE.Vector2(0.24, 0.02),
+    new THREE.Vector2(0.22, 0.14),
+    new THREE.Vector2(0.42, 0.48),
+    new THREE.Vector2(0.44, 0.74),
+    new THREE.Vector2(0.26, 0.98),
+    new THREE.Vector2(0.22, 1.12),
+    new THREE.Vector2(0.32, 1.24),
+    new THREE.Vector2(0.26, 1.26)
+  ];
+  const urnBodyGeo = new THREE.LatheGeometry(urnPts, 12);
+  const urnBandGeo = new THREE.TorusGeometry(0.43, 0.032, 6, 16);
+  const urnHandleGeo = new THREE.TorusGeometry(0.14, 0.025, 6, 10, Math.PI);
+
+  const urns = [];
+  const urnCount = 8;
+  for (let i = 0; i < urnCount; i++) {
+    const a = (i / urnCount) * Math.PI * 2 + 0.38;
+    const r = 17.6 + (i % 2) * 1.4;
+    const ux = Math.cos(a) * r;
+    const uz = Math.sin(a) * r;
+    const lootType = i % 2 === 0 ? 'heal' : 'ember';
+
+    const uGroup = new THREE.Group();
+    uGroup.position.set(ux, 0, uz);
+
+    const body = new THREE.Mesh(urnBodyGeo, urnClayMat);
+    body.castShadow = true;
+    body.receiveShadow = true;
+    uGroup.add(body);
+
+    const band = new THREE.Mesh(urnBandGeo, lootType === 'heal' ? urnHealGlowMat : urnEmberGlowMat);
+    band.rotation.x = Math.PI / 2;
+    band.position.y = 0.64;
+    uGroup.add(band);
+
+    for (const side of [-1, 1]) {
+      const handle = new THREE.Mesh(urnHandleGeo, urnGoldTrimMat);
+      handle.position.set(side * 0.3, 0.92, 0);
+      handle.rotation.z = side * -Math.PI * 0.5;
+      uGroup.add(handle);
+    }
+
+    const haloMat = new THREE.SpriteMaterial({
+      map: glowTex,
+      color: lootType === 'heal' ? 0x52ff92 : 0xffb84d,
+      transparent: true,
+      opacity: 0.45,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    });
+    const halo = new THREE.Sprite(haloMat);
+    halo.position.y = 0.72;
+    halo.scale.set(1.6, 1.6, 1);
+    uGroup.add(halo);
+
+    envGroup.add(uGroup);
+    urns.push({
+      group: uGroup,
+      halo,
+      position: uGroup.position,
+      lootType,
+      intact: true,
+      phase: i * 1.15
+    });
+  }
+
+  function resetUrns() {
+    for (const u of urns) {
+      u.intact = true;
+      u.group.visible = true;
+      u.group.scale.setScalar(1);
+    }
+  }
+
+  function hitUrnsInRadius(pos, radius, onSmash) {
+    let smashed = 0;
+    const r2 = (radius + 0.62) * (radius + 0.62);
+    for (const u of urns) {
+      if (!u.intact) continue;
+      const dx = u.position.x - pos.x;
+      const dz = u.position.z - pos.z;
+      if (dx * dx + dz * dz <= r2) {
+        u.intact = false;
+        u.group.visible = false;
+        smashed++;
+        onSmash?.(u);
+      }
+    }
+    return smashed;
+  }
+
   let activeEmbers = emberCount;
   let activeSnow = snowCount;
 
@@ -441,6 +549,14 @@ export function buildEnvironment(scene) {
 
     mistRing1.rotation.z = elapsed * 0.015;
     mistRing2.rotation.z = -elapsed * 0.01;
+
+    // Gentle glowing pulse on intact temple urns
+    for (let i = 0; i < urns.length; i++) {
+      const u = urns[i];
+      if (!u.intact) continue;
+      const pulse = 1.45 + Math.sin(elapsed * 3.4 + u.phase) * 0.25;
+      u.halo.scale.set(pulse, pulse, 1);
+    }
   }
 
   /**
@@ -459,7 +575,7 @@ export function buildEnvironment(scene) {
     }
   }
 
-  return { update, setQuality };
+  return { update, setQuality, resetUrns, hitUrnsInRadius };
 }
 
 /**
