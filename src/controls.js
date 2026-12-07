@@ -114,7 +114,12 @@ export class Controls {
       if (e.button === 0) {
         this.fireHeld = true;
         if (!this.pointerLocked && this.canvas.requestPointerLock) {
-          this.canvas.requestPointerLock();
+          try {
+            const p = this.canvas.requestPointerLock();
+            if (p && typeof p.catch === 'function') p.catch(() => {});
+          } catch {
+            // Pointer lock may be unavailable or blocked; click-drag fallback handles look
+          }
         }
         this.draggingMouse = true;
         this.lastMouseX = e.clientX;

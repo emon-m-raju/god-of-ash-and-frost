@@ -478,8 +478,13 @@ export class EnemyManager {
   spawnBattleground(spawnPoints) {
     this.clear();
     spawnPoints.forEach((sp, i) => {
-      const raider = new Raider(this.scene, this.vfx, this.world, this.barContainer, sp.type, sp.pos, i);
-      this.enemies.push(raider);
+      if (!sp) return;
+      const pos = sp.pos ? sp.pos : sp;
+      const type = sp.type || (i % 3 === 0 ? 'rusher' : 'marksman');
+      if (typeof pos.x === 'number' && typeof pos.z === 'number') {
+        const raider = new Raider(this.scene, this.vfx, this.world, this.barContainer, type, pos, i);
+        this.enemies.push(raider);
+      }
     });
   }
 

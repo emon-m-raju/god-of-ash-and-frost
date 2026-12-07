@@ -109,6 +109,7 @@ export class Game {
   setGraphicsFast(fast) {
     this.fastMode = Boolean(fast);
     this.renderer.shadowMap.enabled = !this.fastMode;
+    this.world.setQuality(this.fastMode);
     this.vfx.setQuality(this.fastMode);
     this.resize();
     if (this.dom.gfxBtn) {

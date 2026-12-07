@@ -66,9 +66,15 @@ export class LootManager {
 
   spawnInitialLoot(spawnPoints) {
     this.clear();
-    for (const sp of spawnPoints) {
-      this.spawnCrate(sp.pos, sp.type);
-    }
+    const cycle = ['medkit', 'armor1', 'ammo', 'armor2', 'medkit', 'upgrade', 'ammo', 'armor3'];
+    spawnPoints.forEach((sp, idx) => {
+      if (!sp) return;
+      const pos = sp.pos ? sp.pos : sp;
+      const type = sp.type || cycle[idx % cycle.length];
+      if (typeof pos.x === 'number' && typeof pos.z === 'number') {
+        this.spawnCrate(pos, type);
+      }
+    });
   }
 
   spawnEnemyDrop(pos) {
