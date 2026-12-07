@@ -20,6 +20,19 @@
   <div id="hit-vignette" class="vignette"></div>
   <div id="rage-vignette" class="vignette"></div>
   <div id="parry-flash" class="vignette"></div>
+  <div id="rear-threat-indicator" class="rear-threat hidden" aria-hidden="true">⚠ ATTACK BEHIND!</div>
+
+  <!-- Mobile Portrait Orientation Hint (Dismissible) -->
+  <div id="rotate-overlay" class="rotate-overlay hidden">
+    <div class="rotate-card">
+      <span class="rotate-icon">📱↻</span>
+      <div class="rotate-copy">
+        <strong>ROTATE PHONE TO LANDSCAPE</strong>
+        <span>For the best God of War dual-thumb combat experience</span>
+      </div>
+      <button id="btn-dismiss-rotate" class="secondary-btn small-btn" type="button">PLAY ANYWAY</button>
+    </div>
+  </div>
 
   <!-- Projected 3D->2D Floating Enemy Bars & Combat Callouts -->
   <div id="world-overlay"></div>
@@ -58,26 +71,49 @@
         </div>
 
         <div class="status-chips">
+          <button id="weapon-chip" class="chip chip-weapon" type="button" title="Switch Weapon Stance (2 / C)">🪓 AXE [2/C]</button>
           <div id="axe-chip" class="chip chip-axe">AXE READY [R]</div>
           <div id="runic-chip" class="chip chip-runic ready">
             <span id="runic-chip-fill" class="chip-fill"></span>
-            <span id="runic-chip-text" class="chip-label">RUNIC [1/Q]</span>
+            <span id="runic-chip-text" class="chip-label">RUNIC [1]</span>
           </div>
-          <div id="rage-chip" class="chip chip-rage hidden">RAGE READY [G/X]</div>
+          <div id="rage-chip" class="chip chip-rage hidden">RAGE READY [G]</div>
           <div class="chip ember-pill" title="Ember Shards">✦ <span id="ember-count">0</span></div>
         </div>
       </div>
+
+      <!-- Tactical Threat Mini-Radar -->
+      <div id="threat-radar" class="threat-radar" title="Tactical Threat Radar (Flashes when foes behind wind up)">
+        <canvas id="radar-canvas" width="88" height="88"></canvas>
+        <div class="radar-label">RADAR</div>
+      </div>
     </div>
 
-    <!-- Top Center: Wave & Combat Score -->
+    <!-- Top Center: Wave, Training Toolbar & Style Combo Ranker -->
     <div class="hud-top-center">
       <div class="wave-pill">
         <span id="wave-label" class="wave-title">WAVE 1</span>
         <span class="divider">•</span>
         <span id="foes-label" class="foes-count">0 FOES</span>
       </div>
+
+      <!-- Training Arena Live Controls -->
+      <div id="training-bar" class="training-bar hidden">
+        <button id="btn-dummy-attack" class="train-btn" type="button">DUMMY ATK: OFF</button>
+        <button id="btn-training-fill" class="train-btn" type="button">FILL RAGE &amp; CD</button>
+        <button id="btn-training-exit" class="train-btn train-exit" type="button">MAIN MENU</button>
+      </div>
+
       <div id="combo-badge" class="combo-badge hidden">
-        <span id="combo-count">0</span>x COMBO
+        <div class="combo-rank-wrap">
+          <span id="combo-rank" class="combo-rank">D</span>
+        </div>
+        <div class="combo-details">
+          <div class="combo-top-line"><span id="combo-count">2</span> HITS · <span id="combo-title">SAVAGE</span></div>
+          <div class="combo-timer-track">
+            <div id="combo-timer-fill" class="combo-timer-fill"></div>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -124,9 +160,10 @@
       <div id="legend-body" class="legend-body">
         <div><kbd>W A S D</kbd> / <kbd>Arrows</kbd> Move</div>
         <div><kbd>Mouse</kbd> / <kbd>Q E</kbd> Camera</div>
-        <div><kbd>LMB</kbd> Light Combo (3-Hit)</div>
+        <div><kbd>2</kbd> / <kbd>C</kbd> Axe ⇄ Twin Blades</div>
+        <div><kbd>LMB</kbd> Light Combo (3/4-Hit)</div>
         <div><kbd>RMB</kbd> / <kbd>F</kbd> Heavy Cleave</div>
-        <div><kbd>R</kbd> Throw / Recall Axe</div>
+        <div><kbd>R</kbd> Throw Axe / Chain Grapple</div>
         <div><kbd>1</kbd> Runic Ground Slam</div>
         <div><kbd>E</kbd> Execute Stunned Foe</div>
         <div><kbd>Tab</kbd> / <kbd>MMB</kbd> Lock-On</div>
@@ -149,8 +186,12 @@
         </div>
       </div>
 
-      <!-- Right Action Buttons Cluster (9 Mythic Combat Buttons) -->
+      <!-- Right Action Buttons Cluster (10 Mythic Combat Buttons) -->
       <div class="touch-actions">
+        <button id="touch-weapon" class="t-btn t-weapon" data-action="weapon" type="button" title="Switch Frost Axe / Twin Blades (2 / C)">
+          <span class="t-icon" id="touch-weapon-icon">🔥</span>
+          <span class="t-text" id="touch-weapon-label">BLADES</span>
+        </button>
         <button id="touch-rage" class="t-btn t-rage" data-action="rage" type="button">
           <span class="t-icon">🔥</span>
           <span class="t-text">RAGE</span>
@@ -199,29 +240,67 @@
       <div class="crest-line">FIRE TEMPLE OF THE PEAKS</div>
       <h1 class="game-title">GOD OF ASH &amp; FROST</h1>
       <p class="subtitle">
-        Wield the frost-fire battle axe and guardian shield atop the volcanic summit.
-        Parry strikes, shatter shield brutes, and recall your blade through waves of fire-forged warriors.
+        Wield the Frost Leviathan Axe and Twin Blades of Ash atop the volcanic summit.
       </p>
 
-      <div class="controls-summary">
+      <!-- Persistent Battle Records Badge -->
+      <div id="records-bar" class="records-bar">
+        <div class="rec-item"><span>BEST ENDLESS</span><strong id="rec-endless">WAVE 0</strong></div>
+        <div class="rec-item"><span>BOSS RUSH</span><strong id="rec-bossrush">--:--</strong></div>
+        <div class="rec-item"><span>HIGH SCORE</span><strong id="rec-score">0</strong></div>
+        <div class="rec-item"><span>TOTAL SLAIN</span><strong id="rec-kills">0</strong></div>
+      </div>
+
+      <!-- Difficulty Selector -->
+      <div class="selector-block">
+        <div class="selector-label">DIFFICULTY</div>
+        <div class="diff-row">
+          <button id="diff-mortal" class="diff-btn" data-diff="mortal" type="button">MORTAL</button>
+          <button id="diff-warrior" class="diff-btn active" data-diff="warrior" type="button">WARRIOR</button>
+          <button id="diff-god" class="diff-btn diff-god" data-diff="god" type="button">GOD OF WAR</button>
+        </div>
+      </div>
+
+      <!-- 4 Playable Fighting Modes -->
+      <div class="selector-block">
+        <div class="selector-label">SELECT FIGHTING MODE</div>
+        <div class="mode-grid">
+          <button id="mode-campaign" class="mode-card active" data-mode="campaign" type="button">
+            <div class="mode-icon">⚔️</div>
+            <div class="mode-name">CAMPAIGN</div>
+            <div class="mode-desc">3 Waves + Shrine Upgrades + Ignis Frost Titan</div>
+          </button>
+          <button id="mode-bossrush" class="mode-card" data-mode="bossrush" type="button">
+            <div class="mode-icon">👑</div>
+            <div class="mode-name">BOSS RUSH</div>
+            <div class="mode-desc">1v1 Gauntlet: Executioner, Valkyrie &amp; Titan</div>
+          </button>
+          <button id="mode-endless" class="mode-card" data-mode="endless" type="button">
+            <div class="mode-icon">♾️</div>
+            <div class="mode-name">ENDLESS SURVIVAL</div>
+            <div class="mode-desc">Infinite Waves + Mini-Boss Every 4th Wave</div>
+          </button>
+          <button id="mode-training" class="mode-card" data-mode="training" type="button">
+            <div class="mode-icon">🎯</div>
+            <div class="mode-name">TRAINING ARENA</div>
+            <div class="mode-desc">Immortal Warrior Dummy · Practice Combos &amp; Parry</div>
+          </button>
+        </div>
+      </div>
+
+      <div class="controls-summary compact-summary">
         <div class="summary-col">
-          <h3>LAPTOP / DESKTOP</h3>
+          <h3>DESKTOP</h3>
           <ul>
-            <li><strong>WASD / Arrows</strong> Move · <strong>Mouse / Q E</strong> Aim</li>
-            <li><strong>Left Click</strong> 3-Hit Combo · <strong>RMB / F</strong> Heavy</li>
-            <li><strong>R</strong> Throw / Recall Axe · <strong>1</strong> Runic Slam</li>
-            <li><strong>Tab / MMB</strong> Lock-On · <strong>E</strong> Execute Stunned</li>
-            <li><strong>Shift</strong> Block / Parry · <strong>Space</strong> Dodge</li>
-            <li><strong>G</strong> Activate Spartan Rage (or click HUD buttons!)</li>
+            <li><strong>WASD/Arrows</strong> Move · <strong>Mouse/QE</strong> Aim · <strong>2/C</strong> Switch Blades/Axe</li>
+            <li><strong>LMB</strong> Combo · <strong>RMB/F</strong> Heavy · <strong>R</strong> Throw/Grapple · <strong>1</strong> Runic · <strong>Shift</strong> Parry</li>
           </ul>
         </div>
         <div class="summary-col">
-          <h3>MOBILE / TOUCH</h3>
+          <h3>MOBILE MULTI-TOUCH</h3>
           <ul>
-            <li><strong>Left Stick</strong> Smooth 360° Movement</li>
-            <li><strong>Right Screen Drag</strong> Over-Shoulder Aim</li>
-            <li><strong>Action Pad</strong> Light, Heavy, Axe, Runic, Shield, Dodge</li>
-            <li>Tap <strong>Shield</strong> on orange glow to <strong>Parry</strong> · Dodge <strong>RED</strong> slams!</li>
+            <li><strong>Left Thumb</strong> Stick · <strong>Right Thumb</strong> Aim + Tactile Fight Pad</li>
+            <li>Tap <strong>BLADES/AXE</strong> to swap stance · Tap <strong>SHIELD</strong> on glow to Parry!</li>
           </ul>
         </div>
       </div>
@@ -257,10 +336,15 @@
           <span>Graphics Mode</span>
           <button id="btn-pause-gfx" class="secondary-btn small-btn">GFX: HIGH</button>
         </div>
+        <div class="setting-row">
+          <span>Mobile Vibration Haptics</span>
+          <button id="btn-pause-haptics" class="secondary-btn small-btn">Haptics: ON</button>
+        </div>
       </div>
       <div class="modal-actions">
         <button id="btn-resume" class="primary-btn">RESUME FIGHT</button>
         <button id="btn-pause-restart" class="secondary-btn">RESTART</button>
+        <button id="btn-pause-menu" class="secondary-btn">MAIN MENU</button>
       </div>
     </div>
   </div>
@@ -290,6 +374,7 @@
       </div>
       <div class="modal-actions">
         <button id="btn-restart" class="primary-btn">FIGHT AGAIN</button>
+        <button id="btn-gameover-menu" class="secondary-btn">MAIN MENU</button>
       </div>
     </div>
   </div>
@@ -341,9 +426,9 @@
   <!-- Victory Modal (After Defeating Ignis Frost Titan) -->
   <div id="victory-screen" class="modal-backdrop hidden">
     <div class="modal-card victory-card">
-      <div class="crest-line">TITAN VANQUISHED</div>
-      <h2>VICTORY AT THE SUMMIT</h2>
-      <p class="subtitle">
+      <div class="crest-line" id="vic-crest">TITAN VANQUISHED</div>
+      <h2 id="vic-heading">VICTORY AT THE SUMMIT</h2>
+      <p class="subtitle" id="vic-subtitle">
         You shattered the Ignis Frost Titan and claimed the Fire Temple peak.
       </p>
       <div class="stats-grid">
@@ -367,6 +452,7 @@
       <div class="modal-actions">
         <button id="btn-endless" class="primary-btn">CONTINUE ENDLESS MODE</button>
         <button id="btn-victory-restart" class="secondary-btn">PLAY AGAIN</button>
+        <button id="btn-victory-menu" class="secondary-btn">MAIN MENU</button>
       </div>
     </div>
   </div>

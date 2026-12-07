@@ -70,6 +70,83 @@ function buildAxeMesh(scale = 1) {
   return axe;
 }
 
+/**
+ * Builds a Twin Blade of Ash (curved volcanic steel chaos-blade with glowing magma edge & bronze guard).
+ */
+function buildAshBladeMesh(scale = 1) {
+  const blade = new THREE.Group();
+  blade.scale.setScalar(scale);
+
+  const gripMat = new THREE.MeshStandardMaterial({
+    color: 0x3b2318,
+    roughness: 0.72,
+    metalness: 0.25
+  });
+  const bronzeMat = new THREE.MeshStandardMaterial({
+    color: 0xd19a45,
+    roughness: 0.34,
+    metalness: 0.82
+  });
+  const darkIronMat = new THREE.MeshStandardMaterial({
+    color: 0x262932,
+    roughness: 0.38,
+    metalness: 0.82
+  });
+  const magmaEdgeMat = new THREE.MeshBasicMaterial({
+    color: 0xff6e1f
+  });
+  const magmaCoreMat = new THREE.MeshBasicMaterial({
+    color: 0xffcf6e
+  });
+
+  // Hilt & Chain Pommel Ring
+  const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.04, 0.32, 8), gripMat);
+  grip.position.y = 0.08;
+  blade.add(grip);
+
+  const pommelRing = new THREE.Mesh(new THREE.TorusGeometry(0.055, 0.015, 6, 12), bronzeMat);
+  pommelRing.position.y = -0.1;
+  blade.add(pommelRing);
+
+  // Winged Bronze Crossguard
+  const guard = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.09, 0.28), bronzeMat);
+  guard.position.set(0, 0.25, -0.02);
+  blade.add(guard);
+
+  // Wide Flared Volcanic Steel Fuller (curved forward along -Z)
+  const fullerLower = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.42, 0.18), darkIronMat);
+  fullerLower.position.set(0, 0.48, -0.04);
+  fullerLower.castShadow = true;
+  blade.add(fullerLower);
+
+  const fullerUpper = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.44, 0.27), darkIronMat);
+  fullerUpper.position.set(0, 0.86, -0.11);
+  fullerUpper.rotation.x = 0.18;
+  fullerUpper.castShadow = true;
+  blade.add(fullerUpper);
+
+  // Glowing Molten Magma Cutting Edges & Hooked Barb
+  const edgeLower = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.42, 0.055), magmaEdgeMat);
+  edgeLower.position.set(0, 0.48, -0.14);
+  blade.add(edgeLower);
+
+  const edgeUpper = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.46, 0.075), magmaEdgeMat);
+  edgeUpper.position.set(0, 0.87, -0.25);
+  edgeUpper.rotation.x = 0.18;
+  blade.add(edgeUpper);
+
+  const tip = new THREE.Mesh(new THREE.ConeGeometry(0.065, 0.22, 4), magmaCoreMat);
+  tip.position.set(0, 1.13, -0.24);
+  tip.rotation.x = -0.32;
+  blade.add(tip);
+
+  const runeCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.05, 0), magmaCoreMat);
+  runeCore.position.set(0, 0.66, -0.11);
+  blade.add(runeCore);
+
+  return blade;
+}
+
 export class Player {
   constructor(scene, vfx, audio) {
     this.scene = scene;
@@ -118,6 +195,26 @@ export class Player {
     this.recallLine = new THREE.Line(tetherGeo, tetherMat);
     this.recallLine.visible = false;
     scene.add(this.recallLine);
+
+    // Fiery Magma Chain-Hook Grapple Line & Spear Tip (Twin Blades Stance)
+    const chainGeo = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(),
+      new THREE.Vector3()
+    ]);
+    const chainMat = new THREE.LineBasicMaterial({
+      color: 0xff7a22,
+      transparent: true,
+      opacity: 0.92
+    });
+    this.chainLine = new THREE.Line(chainGeo, chainMat);
+    this.chainLine.visible = false;
+    scene.add(this.chainLine);
+
+    this.chainTip = buildAshBladeMesh(0.75);
+    this.chainTip.visible = false;
+    scene.add(this.chainTip);
+
+    this.baseParryWindow = 0.25;
 
     // Reusable Frost-Fire Runic Shockwave Wave mesh
     this.runicWaveGroup = new THREE.Group();
@@ -204,6 +301,23 @@ export class Player {
     this.cape.castShadow = true;
     this.torsoGroup.add(this.cape);
 
+    // Stowed Weapons on Warrior's Back (visible for whichever weapon isn't currently active!)
+    this.stowedAxe = buildAxeMesh(0.86);
+    this.stowedAxe.position.set(-0.18, -0.18, 0.27);
+    this.stowedAxe.rotation.set(0.1, Math.PI * 0.5, 0.62);
+    this.stowedAxe.visible = false;
+    this.torsoGroup.add(this.stowedAxe);
+
+    this.stowedBlades = new THREE.Group();
+    const sbL = buildAshBladeMesh(0.76);
+    sbL.position.set(-0.14, -0.12, 0.28);
+    sbL.rotation.set(0.08, Math.PI * 0.5, 0.58);
+    const sbR = buildAshBladeMesh(0.76);
+    sbR.position.set(0.14, -0.12, 0.28);
+    sbR.rotation.set(-0.08, -Math.PI * 0.5, -0.58);
+    this.stowedBlades.add(sbL, sbR);
+    this.torsoGroup.add(this.stowedBlades);
+
     // Head (-Z is warrior's front)
     this.headGroup = new THREE.Group();
     this.headGroup.position.set(0, 0.56, 0);
@@ -241,7 +355,13 @@ export class Player {
     this.axeInHand.rotation.x = -Math.PI * 0.46;
     this.rightArm.add(this.axeInHand);
 
-    // Left Arm + Guardian Shield
+    this.bladeRight = buildAshBladeMesh(0.95);
+    this.bladeRight.position.set(0, -0.46, -0.08);
+    this.bladeRight.rotation.x = -Math.PI * 0.46;
+    this.bladeRight.visible = false;
+    this.rightArm.add(this.bladeRight);
+
+    // Left Arm + Guardian Shield + Left Twin Blade
     this.leftArm = new THREE.Group();
     this.leftArm.position.set(-0.44, 0.26, 0);
     this.torsoGroup.add(this.leftArm);
@@ -254,6 +374,12 @@ export class Player {
     const lGauntlet = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.22, 0.20), bronzeMat);
     lGauntlet.position.y = -0.44;
     this.leftArm.add(lGauntlet);
+
+    this.bladeLeft = buildAshBladeMesh(0.95);
+    this.bladeLeft.position.set(0, -0.46, -0.08);
+    this.bladeLeft.rotation.x = -Math.PI * 0.46;
+    this.bladeLeft.visible = false;
+    this.leftArm.add(this.bladeLeft);
 
     // Collapsible Guardian Shield on left forearm
     this.shieldGroup = new THREE.Group();
@@ -368,6 +494,9 @@ export class Player {
     this.parryTapCooldown = 0;
     this.shieldScale = 0.55;
 
+    // Dual Weapon Stance: 'axe' (Frost Leviathan Axe) | 'blades' (Twin Blades of Ash)
+    this.weaponStance = 'axe';
+
     // Axe throw / embed / recall
     this.axeState = 'held'; // held | flying | embedded_ground | embedded_enemy | returning
     this.axePos = new THREE.Vector3();
@@ -377,8 +506,26 @@ export class Player {
     this.embeddedEnemy = null;
     this.embeddedLocalOffset = new THREE.Vector3(0, 1.2, 0.25);
     this.axeInHand.visible = true;
+    this.bladeRight.visible = false;
+    this.bladeLeft.visible = false;
+    this.stowedAxe.visible = false;
+    this.stowedBlades.visible = true;
     this.worldAxe.visible = false;
     this.recallLine.visible = false;
+
+    // Fiery Chain-Hook Grapple state (Twin Blades stance)
+    this.chainGrapple = {
+      active: false,
+      phase: 'idle', // idle | extending | pulling_enemy | dashing_player
+      timer: 0,
+      duration: 0.22,
+      tipPos: new THREE.Vector3(),
+      startPos: new THREE.Vector3(),
+      endPos: new THREE.Vector3(),
+      targetEnemy: null
+    };
+    this.chainLine.visible = false;
+    this.chainTip.visible = false;
 
     this.walkPhase = 0;
     this.hitFlashTimer = 0;
@@ -435,11 +582,51 @@ export class Player {
     return true;
   }
 
+  toggleWeaponStance() {
+    if (!this.isAlive() || this.isExecuting() || this.chainGrapple.active) return null;
+
+    const toBlades = this.weaponStance === 'axe';
+    this.weaponStance = toBlades ? 'blades' : 'axe';
+    this.comboStep = 0;
+    this.comboBuffered = false;
+    this.heavyBuffered = false;
+
+    // If switching to Twin Blades while the Frost Axe is out, snap Axe cleanly to stowed back mount
+    if (toBlades && this.axeState !== 'held') {
+      this.axeState = 'held';
+      this.worldAxe.visible = false;
+      this.recallLine.visible = false;
+      this.embeddedEnemy = null;
+    }
+
+    this._syncWeaponMeshes();
+    this.audio.playWeaponSwitch(toBlades);
+    const fxPos = this.root.position.clone().add(new THREE.Vector3(0, 1.25, 0));
+    this.vfx.spawnBurst(fxPos, 14, toBlades ? 'orange' : 'frost', 6.5, 8);
+    this.vfx.spawnRing(this.root.position, {
+      color: toBlades ? 0xff7024 : 0x76ecff,
+      startScale: 0.4,
+      endScale: 2.6,
+      duration: 0.26,
+      yOffset: 1.0
+    });
+    return this.weaponStance;
+  }
+
+  _syncWeaponMeshes() {
+    const isBlades = this.weaponStance === 'blades';
+    this.bladeRight.visible = isBlades;
+    this.bladeLeft.visible = isBlades;
+    this.stowedAxe.visible = isBlades;
+    this.stowedBlades.visible = !isBlades;
+    this.axeInHand.visible = !isBlades && this.axeState === 'held';
+  }
+
   triggerRunicSlam(cameraYaw) {
     if (!this.isAlive() || this.state === 'dodge' || this.runicCooldown > 0 || this.isExecuting()) return false;
 
-    // Magically snap axe back to hand if currently thrown/embedded
-    if (this.axeState !== 'held') {
+    // Magically snap axe back to hand if currently thrown/embedded in axe stance
+    if (this.weaponStance === 'axe' && this.axeState !== 'held') {
       this.axeState = 'held';
       this.worldAxe.visible = false;
       this.axeInHand.visible = true;
@@ -471,8 +658,8 @@ export class Player {
   triggerExecute(target) {
     if (!this.isAlive() || !target || this.isExecuting()) return false;
 
-    // Magically snap axe back to hand if currently thrown/embedded
-    if (this.axeState !== 'held') {
+    // Magically snap axe back to hand if currently thrown/embedded in axe stance
+    if (this.weaponStance === 'axe' && this.axeState !== 'held') {
       this.axeState = 'held';
       this.worldAxe.visible = false;
       this.axeInHand.visible = true;
@@ -508,14 +695,17 @@ export class Player {
 
   triggerLightAttack(cameraYaw) {
     if (!this.isAlive()) return;
-    if (this.state === 'dodge') return;
+    if (this.state === 'dodge' || this.chainGrapple.active) return;
 
     if (this.state === 'attack') {
       // Queue next combo step when near second half of current swing
-      if (
-        (this.attackKind === 'light1' || this.attackKind === 'light2') &&
-        this.stateTimer > this.stateDuration * 0.35
-      ) {
+      const chainable =
+        this.attackKind === 'light1' ||
+        this.attackKind === 'light2' ||
+        this.attackKind === 'blade1' ||
+        this.attackKind === 'blade2' ||
+        this.attackKind === 'blade3';
+      if (chainable && this.stateTimer > this.stateDuration * 0.32) {
         this.comboBuffered = true;
       }
       return;
@@ -524,6 +714,24 @@ export class Player {
     this.blocking = false;
     this.yaw = cameraYaw;
     this.comboBuffered = false;
+    const speedMul = this.rageActive ? 0.78 : 1.0;
+
+    if (this.weaponStance === 'blades') {
+      // Fast 4-hit wide sweeping Twin Blades combo!
+      const nextStep = this.comboResetTimer > 0 ? (this.comboStep % 4) + 1 : 1;
+      this.comboStep = nextStep;
+      if (nextStep === 1) {
+        this._startAttack('blade1', 0.25 * speedMul, 0.08 * speedMul);
+      } else if (nextStep === 2) {
+        this._startAttack('blade2', 0.26 * speedMul, 0.09 * speedMul);
+      } else if (nextStep === 3) {
+        this._startAttack('blade3', 0.29 * speedMul, 0.10 * speedMul);
+      } else {
+        this._startAttack('blade4', 0.42 * speedMul, 0.15 * speedMul);
+      }
+      this.audio.playBladeSwing(nextStep, false);
+      return;
+    }
 
     if (this.axeState !== 'held') {
       this._startAttack('punch1', 0.30, 0.10);
@@ -533,7 +741,6 @@ export class Player {
 
     const nextStep = this.comboResetTimer > 0 ? (this.comboStep % 3) + 1 : 1;
     this.comboStep = nextStep;
-    const speedMul = this.rageActive ? 0.78 : 1.0;
 
     if (nextStep === 1) {
       this._startAttack('light1', 0.34 * speedMul, 0.11 * speedMul);
@@ -547,10 +754,14 @@ export class Player {
 
   triggerHeavyAttack(cameraYaw) {
     if (!this.isAlive()) return;
-    if (this.state === 'dodge') return;
+    if (this.state === 'dodge' || this.chainGrapple.active) return;
 
     if (this.state === 'attack') {
-      if (this.stateTimer > this.stateDuration * 0.45 && this.attackKind !== 'heavy') {
+      if (
+        this.stateTimer > this.stateDuration * 0.45 &&
+        this.attackKind !== 'heavy' &&
+        this.attackKind !== 'blade_heavy'
+      ) {
         this.heavyBuffered = true;
       }
       return;
@@ -560,6 +771,12 @@ export class Player {
     this.yaw = cameraYaw;
     this.comboStep = 0;
     const speedMul = this.rageActive ? 0.78 : 1.0;
+
+    if (this.weaponStance === 'blades') {
+      this._startAttack('blade_heavy', 0.52 * speedMul, 0.20 * speedMul);
+      this.audio.playBladeSwing(3, true);
+      return;
+    }
 
     if (this.axeState !== 'held') {
       this._startAttack('shieldbash', 0.42 * speedMul, 0.16 * speedMul);
@@ -602,8 +819,12 @@ export class Player {
     return true;
   }
 
-  triggerAxeAction(cameraYaw, aimTargetPoint) {
-    if (!this.isAlive() || this.state === 'dodge' || this.isExecuting()) return null;
+  triggerAxeAction(cameraYaw, aimTargetPoint, enemies = []) {
+    if (!this.isAlive() || this.state === 'dodge' || this.isExecuting() || this.chainGrapple.active) return null;
+
+    if (this.weaponStance === 'blades') {
+      return this._triggerChainGrapple(cameraYaw, aimTargetPoint, enemies);
+    }
 
     if (this.axeState === 'held') {
       this.blocking = false;
@@ -629,6 +850,62 @@ export class Player {
     }
 
     return null;
+  }
+
+  _triggerChainGrapple(cameraYaw, aimTargetPoint, enemies) {
+    this.blocking = false;
+    this.yaw = cameraYaw;
+    const fwdX = -Math.sin(cameraYaw);
+    const fwdZ = -Math.cos(cameraYaw);
+
+    // Find best enemy in front within 18.5m for magnetic chain hook
+    let bestTarget = null;
+    let bestScore = -Infinity;
+    for (const e of enemies) {
+      if (!e.isAlive()) continue;
+      const dx = e.position.x - this.root.position.x;
+      const dz = e.position.z - this.root.position.z;
+      const dist = Math.hypot(dx, dz) || 1;
+      if (dist > 18.5 || dist < 1.2) continue;
+      const dot = (dx / dist) * fwdX + (dz / dist) * fwdZ;
+      if (dot < 0.45) continue;
+      const score = dot * 22 - dist;
+      if (score > bestScore) {
+        bestScore = score;
+        bestTarget = e;
+      }
+    }
+
+    if (bestTarget) {
+      this.yaw = Math.atan2(-(bestTarget.position.x - this.root.position.x), -(bestTarget.position.z - this.root.position.z));
+    }
+
+    this.chainGrapple.active = true;
+    this.chainGrapple.phase = 'extending';
+    this.chainGrapple.timer = 0;
+    this.chainGrapple.duration = 0.14;
+    this.chainGrapple.targetEnemy = bestTarget;
+    this.chainGrapple.startPos.set(
+      this.root.position.x + Math.cos(this.yaw) * 0.4,
+      1.25,
+      this.root.position.z - Math.sin(this.yaw) * 0.4
+    );
+    if (bestTarget) {
+      this.chainGrapple.endPos.set(bestTarget.position.x, bestTarget.position.y + (bestTarget.chestY || 1.2), bestTarget.position.z);
+    } else {
+      const fallbackDist = Math.min(14, this.root.position.distanceTo(aimTargetPoint));
+      this.chainGrapple.endPos.set(
+        this.root.position.x - Math.sin(this.yaw) * Math.max(8, fallbackDist),
+        1.2,
+        this.root.position.z - Math.cos(this.yaw) * Math.max(8, fallbackDist)
+      );
+    }
+    this.chainGrapple.tipPos.copy(this.chainGrapple.startPos);
+    this.chainLine.visible = true;
+    this.chainTip.visible = true;
+    this._startAttack('throw', 0.28, 0.28);
+    this.audio.playChainLaunch();
+    return { action: 'grappling', target: bestTarget };
   }
 
   _startAttack(kind, duration, hitTime) {
@@ -803,10 +1080,10 @@ export class Player {
     }
 
     // Shield input edge detection for Timed Parry window
-    const shieldNow = Boolean(input.shield) && (this.state === 'idle' || this.state === 'move');
+    const shieldNow = Boolean(input.shield) && (this.state === 'idle' || this.state === 'move') && !this.chainGrapple.active;
     if (shieldNow && !this.wasShieldPressed) {
       if (this.parryTapCooldown <= 0) {
-        this.parryWindowTimer = 0.25;
+        this.parryWindowTimer = this.baseParryWindow || 0.25;
         this.parryTapCooldown = 0.18;
       }
       this.audio.playShieldRaise();
@@ -904,8 +1181,9 @@ export class Player {
     }
     this.root.rotation.y = this.yaw;
 
-    // Update World Axe Projectile / Embedded / Recall & Runic Frost-Fire Wave
+    // Update World Axe Projectile / Embedded / Recall, Chain Grapple & Runic Frost-Fire Wave
     events.axeCaught = this._updateWorldAxe(dt, enemies, callbacks);
+    events.chainHooked = this._updateChainGrapple(dt, callbacks);
     this._updateRunicWave(dt, enemies, callbacks);
 
     // Update Procedural Warrior Pose & Limbs
@@ -914,11 +1192,151 @@ export class Player {
     return events;
   }
 
+  _updateChainGrapple(dt, callbacks) {
+    const cg = this.chainGrapple;
+    if (!cg.active) return false;
+
+    cg.timer += dt;
+    const handOrigin = new THREE.Vector3(
+      this.root.position.x + Math.cos(this.yaw) * 0.4,
+      1.22,
+      this.root.position.z - Math.sin(this.yaw) * 0.4
+    );
+
+    if (cg.phase === 'extending') {
+      const p = Math.min(1, cg.timer / cg.duration);
+      if (cg.targetEnemy && cg.targetEnemy.isAlive()) {
+        cg.endPos.set(
+          cg.targetEnemy.position.x,
+          cg.targetEnemy.position.y + (cg.targetEnemy.chestY || 1.2),
+          cg.targetEnemy.position.z
+        );
+      }
+      cg.tipPos.lerpVectors(handOrigin, cg.endPos, p);
+      if (Math.random() < 0.75) {
+        this.vfx.spawnBurst(cg.tipPos, 1, 'orange', 2.5, 4);
+      }
+
+      if (p >= 1) {
+        if (cg.targetEnemy && cg.targetEnemy.isAlive()) {
+          const target = cg.targetEnemy;
+          this.audio.playChainPull();
+          this.vfx.spawnBurst(cg.endPos, 16, 'orange', 7.5, 10);
+          callbacks?.onChainHitEnemy?.(target);
+
+          cg.timer = 0;
+          cg.duration = 0.18;
+          if (target.isBoss || target.isBrute || target.isTrainingDummy) {
+            // Zip warrior straight to heavy target!
+            cg.phase = 'dashing_player';
+            cg.startPos.copy(this.root.position);
+            const dx = target.position.x - this.root.position.x;
+            const dz = target.position.z - this.root.position.z;
+            const dist = Math.hypot(dx, dz) || 1;
+            const standoff = target.isBoss ? 3.2 : 2.05;
+            const travel = Math.max(0, dist - standoff);
+            cg.endPos.set(
+              this.root.position.x + (dx / dist) * travel,
+              this.root.position.y,
+              this.root.position.z + (dz / dist) * travel
+            );
+            this.invulnTimer = Math.max(this.invulnTimer, 0.25);
+          } else {
+            // Yank regular foe right in front of warrior!
+            cg.phase = 'pulling_enemy';
+            cg.startPos.copy(target.position);
+            cg.endPos.set(
+              this.root.position.x - Math.sin(this.yaw) * 1.85,
+              target.position.y,
+              this.root.position.z - Math.cos(this.yaw) * 1.85
+            );
+          }
+          return true;
+        }
+        // Whiffed into air -> retract quickly
+        cg.active = false;
+        this.chainLine.visible = false;
+        this.chainTip.visible = false;
+        return false;
+      }
+    } else if (cg.phase === 'pulling_enemy') {
+      const p = Math.min(1, cg.timer / cg.duration);
+      const target = cg.targetEnemy;
+      if (target && target.isAlive()) {
+        target.position.lerpVectors(cg.startPos, cg.endPos, p);
+        cg.tipPos.set(target.position.x, target.position.y + (target.chestY || 1.2), target.position.z);
+      }
+      if (p >= 1 || !target || !target.isAlive()) {
+        cg.active = false;
+        this.chainLine.visible = false;
+        this.chainTip.visible = false;
+        return false;
+      }
+    } else if (cg.phase === 'dashing_player') {
+      const p = Math.min(1, cg.timer / cg.duration);
+      this.root.position.lerpVectors(cg.startPos, cg.endPos, p);
+      const target = cg.targetEnemy;
+      if (target && target.isAlive()) {
+        cg.tipPos.set(target.position.x, target.position.y + (target.chestY || 1.2), target.position.z);
+      }
+      if (p >= 1) {
+        cg.active = false;
+        this.chainLine.visible = false;
+        this.chainTip.visible = false;
+        this.vfx.spawnRing(this.root.position, { color: 0xff6e1f, startScale: 0.4, endScale: 2.8, duration: 0.25 });
+        return false;
+      }
+    }
+
+    // Update chain line & blazing blade tip
+    const arr = this.chainLine.geometry.attributes.position.array;
+    arr[0] = handOrigin.x;
+    arr[1] = handOrigin.y;
+    arr[2] = handOrigin.z;
+    arr[3] = cg.tipPos.x;
+    arr[4] = cg.tipPos.y;
+    arr[5] = cg.tipPos.z;
+    this.chainLine.geometry.attributes.position.needsUpdate = true;
+
+    this.chainTip.position.copy(cg.tipPos);
+    this.chainTip.rotation.set(-Math.PI * 0.5, this.yaw, cg.timer * 18);
+    return false;
+  }
+
   _buildMeleeStrikePayload() {
     const rageDmg = (this.rageActive ? 1.55 : 1.0) * this.damageMult;
     const rageStagger = this.rageActive ? 1.5 : 1.0;
     const fwdX = -Math.sin(this.yaw);
     const fwdZ = -Math.cos(this.yaw);
+
+    if (this.attackKind === 'blade1') {
+      this.vfx.spawnSlashArc(this.root.position, this.yaw, 0.18, 0xff6b1f, 1.35, false);
+      return { kind: 'blade1', dmg: Math.round(15 * rageDmg), stagger: Math.round(13 * rageStagger), range: 3.85, arcDot: -0.35, heavy: false, hitStop: 0.016, fwdX, fwdZ };
+    }
+    if (this.attackKind === 'blade2') {
+      this.vfx.spawnSlashArc(this.root.position, this.yaw, -0.18, 0xff9436, 1.42, true);
+      return { kind: 'blade2', dmg: Math.round(17 * rageDmg), stagger: Math.round(15 * rageStagger), range: 3.95, arcDot: -0.38, heavy: false, hitStop: 0.018, fwdX, fwdZ };
+    }
+    if (this.attackKind === 'blade3') {
+      this.vfx.spawnSlashArc(this.root.position, this.yaw, 0.25, 0xff6b1f, 1.48, false);
+      this.vfx.spawnSlashArc(this.root.position, this.yaw, -0.25, 0xffcf5c, 1.48, true);
+      return { kind: 'blade3', dmg: Math.round(22 * rageDmg), stagger: Math.round(20 * rageStagger), range: 4.1, arcDot: -0.45, heavy: false, hitStop: 0.024, fwdX, fwdZ };
+    }
+    if (this.attackKind === 'blade4') {
+      this.vfx.spawnSlashArc(this.root.position, this.yaw, 0.06, 0xffd268, 1.7, false);
+      this.vfx.spawnRing(this.root.position, { color: 0xff6e1f, startScale: 0.6, endScale: 4.1, duration: 0.3, yOffset: 0.9 });
+      this.vfx.spawnBurst(this.root.position.clone().add(new THREE.Vector3(fwdX * 1.5, 1.0, fwdZ * 1.5)), 14, 'orange', 8);
+      return { kind: 'blade4', dmg: Math.round(32 * rageDmg), stagger: Math.round(30 * rageStagger), range: 4.35, arcDot: -0.6, heavy: false, hitStop: 0.038, fwdX, fwdZ };
+    }
+    if (this.attackKind === 'blade_heavy') {
+      const impactPos = this.root.position.clone().add(new THREE.Vector3(fwdX * 1.9, 0.1, fwdZ * 1.9));
+      this.vfx.spawnSlashArc(this.root.position, this.yaw, 0.52, 0xff6218, 1.65, false);
+      this.vfx.spawnSlashArc(this.root.position, this.yaw, -0.52, 0xffcf5c, 1.65, true);
+      this.vfx.spawnBurst(impactPos, 20, 'orange', 9, 15);
+      this.vfx.spawnRing(impactPos, { color: 0xff7024, startScale: 0.5, endScale: 4.5, duration: 0.36 });
+      this.audio.playHeavySlam();
+      return { kind: 'blade_heavy', dmg: Math.round(42 * rageDmg), stagger: Math.round(50 * rageStagger), range: 4.15, arcDot: -0.35, heavy: true, hitStop: 0.05, fwdX, fwdZ };
+    }
 
     if (this.attackKind === 'light1') {
       this.vfx.spawnSlashArc(this.root.position, this.yaw, 0.25, 0x76ecff, 1.05, false);
@@ -1113,7 +1531,7 @@ export class Player {
         // Caught in hand!
         this.axeState = 'held';
         this.worldAxe.visible = false;
-        this.axeInHand.visible = true;
+        this._syncWeaponMeshes();
         this.recallLine.visible = false;
         this.audio.playAxeCatch();
         this.vfx.spawnBurst(handTarget, 14, 'frost', 6.5, 8);
@@ -1193,14 +1611,32 @@ export class Player {
       rArmX = -0.3;
     } else if (this.state === 'attack') {
       const p = Math.min(1, this.stateTimer / this.stateDuration);
-      if (this.attackKind === 'light1') {
+      if (this.attackKind === 'light1' || this.attackKind === 'blade1') {
         torsoRotY = THREE.MathUtils.lerp(-0.65, 0.75, p);
         rArmX = THREE.MathUtils.lerp(1.5, -0.45, p);
         rArmZ = THREE.MathUtils.lerp(0.95, -0.85, p);
-      } else if (this.attackKind === 'light2') {
+        if (this.attackKind === 'blade1') lArmX = -0.35;
+      } else if (this.attackKind === 'light2' || this.attackKind === 'blade2') {
         torsoRotY = THREE.MathUtils.lerp(0.8, -0.8, p);
-        rArmX = THREE.MathUtils.lerp(0.7, 1.25, Math.sin(p * Math.PI));
-        rArmZ = THREE.MathUtils.lerp(-1.0, 1.0, p);
+        if (this.attackKind === 'blade2') {
+          lArmX = THREE.MathUtils.lerp(1.55, -0.4, p);
+          lArmZ = THREE.MathUtils.lerp(-0.95, 0.85, p);
+          rArmX = -0.25;
+        } else {
+          rArmX = THREE.MathUtils.lerp(0.7, 1.25, Math.sin(p * Math.PI));
+          rArmZ = THREE.MathUtils.lerp(-1.0, 1.0, p);
+        }
+      } else if (this.attackKind === 'blade3') {
+        torsoRotY = THREE.MathUtils.lerp(-0.9, 0.9, p);
+        rArmX = THREE.MathUtils.lerp(1.4, -0.3, p);
+        lArmX = THREE.MathUtils.lerp(1.4, -0.3, p);
+        rArmZ = THREE.MathUtils.lerp(1.0, -0.9, p);
+        lArmZ = THREE.MathUtils.lerp(-1.0, 0.9, p);
+      } else if (this.attackKind === 'blade4' || this.attackKind === 'blade_heavy') {
+        torsoRotY = THREE.MathUtils.lerp(-1.1, 1.2, p);
+        torsoRotX = p < 0.35 ? 0.25 : -0.38;
+        rArmX = p < 0.35 ? 2.3 : THREE.MathUtils.lerp(2.3, -0.85, (p - 0.35) / 0.65);
+        lArmX = p < 0.35 ? 2.3 : THREE.MathUtils.lerp(2.3, -0.85, (p - 0.35) / 0.65);
       } else if (this.attackKind === 'light3') {
         torsoRotY = THREE.MathUtils.lerp(-0.35, 0.45, p);
         torsoRotX = p < 0.4 ? 0.22 : -0.34;

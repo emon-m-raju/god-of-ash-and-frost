@@ -10,29 +10,37 @@ function shortestAngleDiff(current, target) {
 }
 
 /**
- * Towering Wave 3 Mythic Boss: Ignis Frost Titan.
- * Combines volcanic magma fissures with mountain frost armor and 3 telegraphed patterns:
- *  - Pattern A: Heavy Sweep (orange-gold glow, parryable for massive stagger)
- *  - Pattern B: Unblockable Magma-Frost Slam (bright RED indicator + expanding shockwave, must dodge)
- *  - Pattern C: Charged Ember/Ice Throw (interruptible with Axe Throw or Runic Slam)
+ * Mythic Bosses for Campaign, Boss Rush & Endless Mini-Boss waves:
+ *  - 'titan' (default): IGNIS FROST TITAN — Volcanic magma + mountain frost colossus
+ *  - 'executioner': ASH-FORGED EXECUTIONER — Fast dual-cleaver combos + parryable rush strikes
+ *  - 'valkyrie': GLACIER VALKYRIE — Winged aerial dashes, 3-way frost volleys & sky-dive red slams
  */
 export class BossTitan {
-  constructor(scene, vfx, spawnPos, waveNum = 3) {
+  constructor(scene, vfx, spawnPos, waveNum = 3, variant = 'titan', diff = { hp: 1, dmg: 1 }) {
     this.scene = scene;
     this.vfx = vfx;
     this.type = 'boss';
+    this.variant = variant; // 'titan' | 'executioner' | 'valkyrie'
     this.isBoss = true;
     this.isBrute = false;
-    this.name = 'IGNIS FROST TITAN';
+    this.dmgMult = diff.dmg || 1;
 
-    const endlessScale = waveNum > 3 ? 1 + (waveNum - 3) * 0.16 : 1.0;
-    this.maxHp = Math.round(620 * endlessScale);
+    const NAMES = {
+      titan: 'IGNIS FROST TITAN',
+      executioner: 'ASH-FORGED EXECUTIONER',
+      valkyrie: 'GLACIER VALKYRIE'
+    };
+    this.name = NAMES[variant] || NAMES.titan;
+
+    const baseHp = variant === 'executioner' ? 480 : variant === 'valkyrie' ? 540 : 620;
+    const endlessScale = waveNum > 3 ? 1 + (waveNum - 3) * 0.14 : 1.0;
+    this.maxHp = Math.round(baseHp * endlessScale * (diff.hp || 1));
     this.hp = this.maxHp;
-    this.maxStun = 140;
+    this.maxStun = variant === 'executioner' ? 115 : variant === 'valkyrie' ? 125 : 140;
     this.stun = 0;
 
-    this.moveSpeed = 3.15;
-    this.radius = 1.45;
+    this.moveSpeed = variant === 'valkyrie' ? 4.4 : variant === 'executioner' ? 3.85 : 3.15;
+    this.radius = variant === 'titan' ? 1.45 : 1.18;
     this.guardActive = false;
 
     this.root = new THREE.Group();
@@ -44,11 +52,14 @@ export class BossTitan {
     this.visual = new THREE.Group();
     this.root.add(this.visual);
 
+    this.wingsGroup = null;
+    this._comboFollowup = false;
+
     this._buildTitanModel();
 
     // Phase 3: lock-on / execute / rim-glow data
-    this.chestY = 2.4;
-    this.promptY = 5.9;
+    this.chestY = variant === 'titan' ? 2.4 : 2.05;
+    this.promptY = variant === 'titan' ? 5.9 : 4.9;
     this.rimFlash = 0;
     this.rimClock = 0;
     this.lockGlow = false;
@@ -80,30 +91,41 @@ export class BossTitan {
     this.projectiles = [];
   }
 
+  isWindingUp() {
+    return (
+      this.state === 'windup_sweep' ||
+      this.state === 'strike_sweep' ||
+      this.state === 'windup_red_slam' ||
+      this.state === 'charge_throw'
+    );
+  }
+
   _buildTitanModel() {
-    this.visual.scale.setScalar(2.15);
+    const isExec = this.variant === 'executioner';
+    const isValk = this.variant === 'valkyrie';
+    this.visual.scale.setScalar(isExec ? 1.82 : isValk ? 1.88 : 2.15);
 
     this.armorMat = new THREE.MeshStandardMaterial({
-      color: 0x242834,
-      roughness: 0.55,
-      metalness: 0.65
+      color: isValk ? 0xd0deee : isExec ? 0x2b1b1c : 0x242834,
+      roughness: isValk ? 0.32 : 0.55,
+      metalness: isValk ? 0.82 : 0.65
     });
     const magmaMat = new THREE.MeshStandardMaterial({
-      color: 0xff5418,
-      emissive: new THREE.Color(0xff4a10),
+      color: isValk ? 0x62e8ff : 0xff5418,
+      emissive: new THREE.Color(isValk ? 0x22a8dd : 0xff4a10),
       emissiveIntensity: 1.5,
       roughness: 0.35
     });
     const frostMat = new THREE.MeshStandardMaterial({
-      color: 0x6ce5ff,
-      emissive: new THREE.Color(0x2899cc),
+      color: isExec ? 0xb8371c : 0x6ce5ff,
+      emissive: new THREE.Color(isExec ? 0x771c0a : 0x2899cc),
       emissiveIntensity: 0.85,
       roughness: 0.22,
       metalness: 0.4,
       flatShading: true
     });
     const goldTrimMat = new THREE.MeshStandardMaterial({
-      color: 0xc99646,
+      color: isValk ? 0xf0c96a : 0xc99646,
       roughness: 0.35,
       metalness: 0.8
     });
@@ -168,10 +190,31 @@ export class BossTitan {
     crownL.position.set(-0.18, 0.84, -0.02);
     crownL.rotation.z = 0.32;
     this.torso.add(crownL);
-    const crownR = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.38, 5), frostMat);
+    const crownR = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.38, 5), isValk ? goldTrimMat : frostMat);
     crownR.position.set(0.18, 0.84, -0.02);
     crownR.rotation.z = -0.32;
     this.torso.add(crownR);
+
+    // Glacier Valkyrie Radiant Articulated Frost Wings (+Z back)
+    if (isValk) {
+      this.wingsGroup = new THREE.Group();
+      this.wingsGroup.position.set(0, 0.25, 0.24);
+      this.torso.add(this.wingsGroup);
+      for (const side of [-1, 1]) {
+        const wingSide = new THREE.Group();
+        for (let f = 0; f < 4; f++) {
+          const feather = new THREE.Mesh(
+            new THREE.BoxGeometry(0.07, 0.22 + f * 0.1, 0.95 + f * 0.22),
+            f % 2 === 0 ? frostMat : goldTrimMat
+          );
+          feather.position.set(side * (0.28 + f * 0.24), 0.15 + f * 0.16, 0.2 + f * 0.08);
+          feather.rotation.y = side * (0.65 + f * 0.14);
+          feather.rotation.x = 0.28 + f * 0.1;
+          wingSide.add(feather);
+        }
+        this.wingsGroup.add(wingSide);
+      }
+    }
 
     // Right Arm + Massive Volcanic Frost Warhammer/Greatsword
     this.rightArm = new THREE.Group();
@@ -187,27 +230,48 @@ export class BossTitan {
     rGauntlet.position.y = -0.48;
     this.rightArm.add(rGauntlet);
 
-    // Massive Hybrid Warhammer-Greatsword
-    const haft = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.055, 1.65, 8), goldTrimMat);
-    haft.position.set(0, -0.48, -0.58);
-    haft.rotation.x = Math.PI * 0.5;
-    this.rightArm.add(haft);
-
+    // Weapon Variants: Executioner Dual Molten Cleavers | Valkyrie Frost Spear | Titan Warhammer
     this.weaponHeadMat = new THREE.MeshStandardMaterial({
-      color: 0x3b4252,
-      emissive: new THREE.Color(0xff5a18),
-      emissiveIntensity: 0.45,
+      color: isValk ? 0x9cefff : 0x3b4252,
+      emissive: new THREE.Color(isValk ? 0x2bb8ff : 0xff5a18),
+      emissiveIntensity: 0.55,
       roughness: 0.3,
       metalness: 0.82
     });
-    const hammerCore = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.42, 0.58), this.weaponHeadMat);
-    hammerCore.position.set(0, -0.48, -1.28);
-    hammerCore.castShadow = true;
-    this.rightArm.add(hammerCore);
 
-    const frostEdge = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.64, 0.72), frostMat);
-    frostEdge.position.set(0, -0.48, -1.34);
-    this.rightArm.add(frostEdge);
+    if (isExec) {
+      const haftR = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 0.95, 8), goldTrimMat);
+      haftR.position.set(0, -0.48, -0.36);
+      haftR.rotation.x = Math.PI * 0.5;
+      this.rightArm.add(haftR);
+      const cleaverR = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.56, 0.86), this.weaponHeadMat);
+      cleaverR.position.set(0, -0.48, -0.92);
+      this.rightArm.add(cleaverR);
+      const edgeR = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.6, 0.14), magmaMat);
+      edgeR.position.set(0, -0.52, -1.28);
+      this.rightArm.add(edgeR);
+    } else if (isValk) {
+      const spearShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.038, 1.95, 8), goldTrimMat);
+      spearShaft.position.set(0, -0.48, -0.68);
+      spearShaft.rotation.x = Math.PI * 0.5;
+      this.rightArm.add(spearShaft);
+      const spearTip = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.68, 5), this.weaponHeadMat);
+      spearTip.position.set(0, -0.48, -1.68);
+      spearTip.rotation.x = -Math.PI * 0.5;
+      this.rightArm.add(spearTip);
+    } else {
+      const haft = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.055, 1.65, 8), goldTrimMat);
+      haft.position.set(0, -0.48, -0.58);
+      haft.rotation.x = Math.PI * 0.5;
+      this.rightArm.add(haft);
+      const hammerCore = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.42, 0.58), this.weaponHeadMat);
+      hammerCore.position.set(0, -0.48, -1.28);
+      hammerCore.castShadow = true;
+      this.rightArm.add(hammerCore);
+      const frostEdge = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.64, 0.72), frostMat);
+      frostEdge.position.set(0, -0.48, -1.34);
+      this.rightArm.add(frostEdge);
+    }
 
     // Telegraph glow orb at weapon head (Orange-gold for Sweep, RED for Unblockable)
     this.telegraphMat = new THREE.MeshBasicMaterial({
@@ -234,6 +298,20 @@ export class BossTitan {
     const lGauntlet = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.26, 0.25), frostMat);
     lGauntlet.position.y = -0.48;
     this.leftArm.add(lGauntlet);
+
+    // Off-hand Dual Molten Cleaver for Ash-Forged Executioner
+    if (isExec) {
+      const haftL = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 0.95, 8), goldTrimMat);
+      haftL.position.set(0, -0.48, -0.36);
+      haftL.rotation.x = Math.PI * 0.5;
+      this.leftArm.add(haftL);
+      const cleaverL = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.56, 0.86), this.weaponHeadMat);
+      cleaverL.position.set(0, -0.48, -0.92);
+      this.leftArm.add(cleaverL);
+      const edgeL = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.6, 0.14), magmaMat);
+      edgeL.position.set(0, -0.52, -1.28);
+      this.leftArm.add(edgeL);
+    }
 
     this.chargeOrbMat = new THREE.MeshBasicMaterial({
       color: 0x76ecff,
@@ -458,19 +536,29 @@ export class BossTitan {
     this.projectiles = [];
   }
 
-  _spawnBossProjectile(playerPos) {
+  _spawnBossProjectile(playerPos, angleOffset = 0) {
     const startPos = this.root.position.clone().add(new THREE.Vector3(-Math.sin(this.yaw) * 1.4, 2.35, -Math.cos(this.yaw) * 1.4));
     const target = new THREE.Vector3(playerPos.x, 1.25, playerPos.z);
-    const vel = target.sub(startPos).normalize().multiplyScalar(19.5);
+    const dir = target.sub(startPos).normalize();
+    if (angleOffset !== 0) {
+      const cos = Math.cos(angleOffset);
+      const sin = Math.sin(angleOffset);
+      const nx = dir.x * cos - dir.z * sin;
+      const nz = dir.x * sin + dir.z * cos;
+      dir.x = nx;
+      dir.z = nz;
+    }
+    const speed = this.variant === 'valkyrie' ? 22.0 : 19.5;
+    const vel = dir.multiplyScalar(speed);
 
     const group = new THREE.Group();
     const core = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.42, 1),
-      new THREE.MeshBasicMaterial({ color: 0xff7029 })
+      new THREE.OctahedronGeometry(0.38, 1),
+      new THREE.MeshBasicMaterial({ color: this.variant === 'valkyrie' ? 0x8cf4ff : 0xff7029 })
     );
     const shell = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.56, 0),
-      new THREE.MeshBasicMaterial({ color: 0x76ecff, wireframe: true })
+      new THREE.OctahedronGeometry(0.54, 0),
+      new THREE.MeshBasicMaterial({ color: this.variant === 'executioner' ? 0xff4411 : 0x76ecff, wireframe: true })
     );
     group.add(core);
     group.add(shell);
@@ -545,24 +633,27 @@ export class BossTitan {
       }
     } else if (this.state === 'strike_sweep') {
       this.stateTimer += dt;
-      if (this.stateTimer < 0.16) {
-        this.root.position.x += -Math.sin(this.yaw) * 4.5 * dt;
-        this.root.position.z += -Math.cos(this.yaw) * 4.5 * dt;
+      const rushSpd = this.variant === 'valkyrie' ? 12.5 : this.variant === 'executioner' ? 9.2 : 4.5;
+      if (this.stateTimer < 0.18) {
+        this.root.position.x += -Math.sin(this.yaw) * rushSpd * dt;
+        this.root.position.z += -Math.cos(this.yaw) * rushSpd * dt;
       }
       if (!this.attackFired && this.stateTimer >= 0.11) {
         this.attackFired = true;
         this.telegraphMat.opacity = 0;
-        this.weaponHeadMat.emissive.setHex(0xff5a18);
+        this.weaponHeadMat.emissive.setHex(this.variant === 'valkyrie' ? 0x2bb8ff : 0xff5a18);
         this.weaponHeadMat.emissiveIntensity = 0.45;
         callbacks?.audio?.playSwing?.(3, true);
 
-        if (distToPlayer <= 4.6 && player.isAlive()) {
+        if (distToPlayer <= 4.7 && player.isAlive()) {
           const fwdX = -Math.sin(this.yaw);
           const fwdZ = -Math.cos(this.yaw);
           const dot = (toPlayerX / distToPlayer) * fwdX + (toPlayerZ / distToPlayer) * fwdZ;
           if (dot > -0.15 || distToPlayer < 2.2) {
-            const res = player.receiveAttack(this.root.position, 22, true, callbacks, false);
+            const dmg = Math.round((this.variant === 'executioner' ? 18 : 22) * this.dmgMult);
+            const res = player.receiveAttack(this.root.position, dmg, true, callbacks, false);
             if (res === 'parried') {
+              this._comboFollowup = false;
               this.applyParryStun(callbacks?.audio);
               return;
             }
@@ -570,14 +661,27 @@ export class BossTitan {
         }
       }
       if (this.stateTimer >= this.stateDuration) {
-        this.state = 'chase';
-        this.attackCooldown = 1.25;
+        // Executioner chains a rapid 2nd dual-cleaver swing!
+        if (this.variant === 'executioner' && this._comboFollowup) {
+          this._comboFollowup = false;
+          this.state = 'windup_sweep';
+          this.stateTimer = 0;
+          this.stateDuration = 0.46;
+        } else {
+          this.state = 'chase';
+          this.attackCooldown = this.variant === 'valkyrie' ? 0.95 : this.variant === 'executioner' ? 1.0 : 1.25;
+        }
       }
     } else if (this.state === 'windup_red_slam') {
-      // Pattern B: RED Unblockable Magma-Frost Slam (Must Dodge!)
+      // Pattern B: RED Unblockable Slam / Valkyrie Aerial Sky-Dive (Must Dodge!)
       this.stateTimer += dt;
-      if (this.stateTimer < this.stateDuration * 0.45) {
-        this.yaw += shortestAngleDiff(this.yaw, targetYaw) * Math.min(1, dt * 5);
+      if (this.stateTimer < this.stateDuration * 0.5) {
+        this.yaw += shortestAngleDiff(this.yaw, targetYaw) * Math.min(1, dt * 6);
+        if (this.variant === 'valkyrie') {
+          // Valkyrie glides closer overhead during first half of leap!
+          this.root.position.x += (toPlayerX / distToPlayer) * 7.5 * dt;
+          this.root.position.z += (toPlayerZ / distToPlayer) * 7.5 * dt;
+        }
       }
       const p = Math.min(1, this.stateTimer / this.stateDuration);
       this.telegraphMat.color.setHex(0xff1e1e);
@@ -634,10 +738,17 @@ export class BossTitan {
 
       if (this.stateTimer >= this.stateDuration) {
         this.chargeOrbMat.opacity = 0;
-        this._spawnBossProjectile(player.position);
+        if (this.variant === 'valkyrie') {
+          // 3-way frost crystal volley!
+          this._spawnBossProjectile(player.position, -0.22);
+          this._spawnBossProjectile(player.position, 0);
+          this._spawnBossProjectile(player.position, 0.22);
+        } else {
+          this._spawnBossProjectile(player.position, 0);
+        }
         callbacks?.audio?.playBossProjectile?.();
         this.state = 'chase';
-        this.attackCooldown = 1.4;
+        this.attackCooldown = this.variant === 'valkyrie' ? 1.15 : 1.4;
       }
     } else {
       // Chase & Pattern Selection
@@ -678,10 +789,11 @@ export class BossTitan {
             'callout-unblockable',
             1.15
           );
-        } else if (distToPlayer <= 5.2) {
+        } else if (distToPlayer <= (this.variant === 'valkyrie' ? 8.2 : this.variant === 'executioner' ? 7.2 : 5.2)) {
           this.state = 'windup_sweep';
           this.stateTimer = 0;
-          this.stateDuration = 0.88;
+          this.stateDuration = this.variant === 'executioner' ? 0.66 : this.variant === 'valkyrie' ? 0.72 : 0.88;
+          this._comboFollowup = this.variant === 'executioner';
         } else {
           // Far away on sweep turn -> fire Charged Ember/Ice Throw
           this.state = 'charge_throw';
@@ -726,7 +838,7 @@ export class BossTitan {
     if (!this.shockwave.hitPlayer && player.isAlive()) {
       const d = player.position.distanceTo(this.shockwave.origin);
       if (Math.abs(d - radius) < 1.05 || (p < 0.25 && d < 2.2)) {
-        const res = player.receiveAttack(this.shockwave.origin, 28, true, callbacks, true);
+        const res = player.receiveAttack(this.shockwave.origin, Math.round(28 * this.dmgMult), true, callbacks, true);
         if (res === 'hit') {
           this.shockwave.hitPlayer = true;
         }
@@ -750,7 +862,7 @@ export class BossTitan {
       const dx = player.position.x - proj.pos.x;
       const dz = player.position.z - proj.pos.z;
       if (dx * dx + dz * dz < 1.15 * 1.15 && player.isAlive()) {
-        const res = player.receiveAttack(proj.pos, 24, true, callbacks, false);
+        const res = player.receiveAttack(proj.pos, Math.round(22 * this.dmgMult), true, callbacks, false);
         if (res !== 'dodged') {
           this.vfx.spawnBurst(proj.pos, 14, res === 'parried' ? 'gold' : 'frost', 7);
           this.scene.remove(proj.mesh);
@@ -793,6 +905,9 @@ export class BossTitan {
       torsoX = 0.28 * p;
       rArmX = 2.5 * p;
       lArmX = 2.2 * p;
+      if (this.variant === 'valkyrie') {
+        visualY = Math.sin(p * Math.PI * 0.85) * 2.1;
+      }
     } else if (this.state === 'shockwave_slam') {
       const p = Math.min(1, this.stateTimer / this.stateDuration);
       torsoX = THREE.MathUtils.lerp(0.28, -0.46, Math.min(1, p * 2.5));
@@ -822,6 +937,11 @@ export class BossTitan {
     } else {
       this.leftLeg.rotation.x = THREE.MathUtils.lerp(this.leftLeg.rotation.x, 0, k);
       this.rightLeg.rotation.x = THREE.MathUtils.lerp(this.rightLeg.rotation.x, 0, k);
+    }
+
+    if (this.wingsGroup) {
+      const flap = this.state === 'windup_red_slam' || this.state === 'charge_throw' ? 1.25 : 1 + Math.sin(this.walkPhase * 0.8) * 0.08;
+      this.wingsGroup.scale.set(flap, flap, 1);
     }
 
     this.visual.position.y = THREE.MathUtils.lerp(this.visual.position.y, visualY, k);

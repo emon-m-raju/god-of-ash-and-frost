@@ -40,23 +40,47 @@ const WAVE_SUBTITLES = [
   'THE VOLCANIC PEAKS TREMBLE'
 ];
 
+const DIFFICULTIES = {
+  mortal: { hp: 0.8, dmg: 0.7, parryWindow: 0.32, scoreMult: 0.85, label: 'MORTAL' },
+  warrior: { hp: 1.0, dmg: 1.0, parryWindow: 0.25, scoreMult: 1.0, label: 'WARRIOR' },
+  god: { hp: 1.32, dmg: 1.35, parryWindow: 0.2, scoreMult: 1.4, label: 'GOD OF WAR' }
+};
+
+const BOSS_RUSH_ORDER = ['executioner', 'valkyrie', 'titan'];
+const RECORDS_KEY = 'god-of-ash-records-v1';
+
+function getStyleRankInfo(hits) {
+  if (hits >= 28) return { rank: 'GODLIKE', title: 'GOD OF WAR', cls: 'rank-godlike', bonus: 14 };
+  if (hits >= 20) return { rank: 'S', title: 'MYTHIC', cls: 'rank-s', bonus: 9 };
+  if (hits >= 14) return { rank: 'A', title: 'RELENTLESS', cls: 'rank-a', bonus: 6 };
+  if (hits >= 9) return { rank: 'B', title: 'BRUTAL', cls: 'rank-b', bonus: 4 };
+  if (hits >= 5) return { rank: 'C', title: 'FIERCE', cls: 'rank-c', bonus: 2 };
+  return { rank: 'D', title: 'SAVAGE', cls: 'rank-d', bonus: 0 };
+}
+
 export class Game {
   constructor(dom) {
     this.dom = dom;
     this.audio = new SoundEngine();
 
-    // Renderer configured for crisp high-FPS across integrated laptops & mobile browsers
-    const isMobileLike = window.innerWidth <= 900 || 'ontouchstart' in window;
+    // Persistent records & preferences
+    this.records = this._loadRecords();
+    this.difficulty = DIFFICULTIES[this.records.difficulty] ? this.records.difficulty : 'warrior';
+    this.fightMode = 'campaign'; // 'campaign' | 'bossrush' | 'endless' | 'training'
+    this.hapticsEnabled = this.records.haptics !== false;
+    this.dummyAttackOn = false;
 
-    // GFX preset: saved preference, else auto-FAST on low-end mobile hardware
+    // Renderer configured for crisp high-FPS across integrated laptops & mobile browsers
+    const isMobileLike = window.innerWidth <= 900 || ('ontouchstart' in window && navigator.maxTouchPoints > 0);
+
+    // GFX preset: saved preference, else default mobile viewports to smooth GFX: FAST
     let savedGfx = null;
     try {
       savedGfx = window.localStorage.getItem('ember-peak-gfx');
     } catch {
       savedGfx = null;
     }
-    const lowEnd = isMobileLike && ((navigator.hardwareConcurrency || 8) <= 4 || (navigator.deviceMemory || 8) <= 3);
-    this.quality = savedGfx === 'fast' || savedGfx === 'high' ? savedGfx : lowEnd ? 'fast' : 'high';
+    this.quality = savedGfx === 'fast' || savedGfx === 'high' ? savedGfx : isMobileLike ? 'fast' : 'high';
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: !isMobileLike || window.devicePixelRatio <= 1.5,
@@ -134,17 +158,140 @@ export class Game {
     this.parries = 0;
     this.score = 0;
     this.combo = 0;
+    this.comboMaxTime = 3.6;
     this.comboTimer = 0;
+    this.waveBestCombo = 0;
+    this.runBestCombo = 0;
     this.runTime = 0;
     this.endlessMode = false;
     this.bossVictoryPending = false;
     this.victorySlowMoTimer = 0;
+    this.radarCtx = dom.radarCanvas ? dom.radarCanvas.getContext('2d') : null;
 
     window.addEventListener('resize', () => this._onResize());
     this._onResize();
+    this._syncRecordsUI();
 
     // Position camera nicely on title backdrop
     this._updateCamera(0.016, true);
+  }
+
+  _loadRecords() {
+    const fallback = {
+      bestEndlessWave: 0,
+      bestBossRushTime: null,
+      highScore: 0,
+      totalKills: 0,
+      difficulty: 'warrior',
+      haptics: true
+    };
+    try {
+      const raw = window.localStorage.getItem(RECORDS_KEY);
+      if (!raw) return fallback;
+      const parsed = JSON.parse(raw);
+      return { ...fallback, ...parsed };
+    } catch {
+      return fallback;
+    }
+  }
+
+  _saveRecords() {
+    try {
+      window.localStorage.setItem(RECORDS_KEY, JSON.stringify(this.records));
+    } catch {
+      // ignore private-mode quota errors
+    }
+    this._syncRecordsUI();
+  }
+
+  _syncRecordsUI() {
+    if (this.dom.recEndless) {
+      this.dom.recEndless.textContent = `WAVE ${this.records.bestEndlessWave || 0}`;
+    }
+    if (this.dom.recBossRush) {
+      if (this.records.bestBossRushTime) {
+        const s = Math.max(1, Math.round(this.records.bestBossRushTime));
+        this.dom.recBossRush.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+      } else {
+        this.dom.recBossRush.textContent = '--:--';
+      }
+    }
+    if (this.dom.recScore) {
+      this.dom.recScore.textContent = String(this.records.highScore || 0);
+    }
+    if (this.dom.recKills) {
+      this.dom.recKills.textContent = String(this.records.totalKills || 0);
+    }
+  }
+
+  vibrate(pattern) {
+    if (!this.hapticsEnabled) return;
+    try {
+      navigator.vibrate?.(pattern);
+    } catch {
+      // ignore unsupported browsers
+    }
+  }
+
+  toggleHaptics() {
+    this.hapticsEnabled = !this.hapticsEnabled;
+    this.records.haptics = this.hapticsEnabled;
+    this._saveRecords();
+    if (this.hapticsEnabled) this.vibrate([16]);
+    this.syncSettingsUI();
+  }
+
+  setDifficulty(diffKey) {
+    if (!DIFFICULTIES[diffKey]) return;
+    this.difficulty = diffKey;
+    this.records.difficulty = diffKey;
+    this._saveRecords();
+    this.syncSettingsUI();
+  }
+
+  setFightMode(modeKey) {
+    if (!['campaign', 'bossrush', 'endless', 'training'].includes(modeKey)) return;
+    this.fightMode = modeKey;
+    this.syncSettingsUI();
+  }
+
+  returnToMenu() {
+    this.mode = 'menu';
+    this.controls.setGameplayActive(false);
+    this._leaveCombatUI();
+    this.enemies.clearAll();
+    this.vfx.clearOverlay();
+    this.pickups.clear();
+    this.dom.hud.classList.add('hidden');
+    this.dom.reticle.classList.add('hidden');
+    this.dom.bossHud.classList.add('hidden');
+    this.dom.pauseScreen.classList.add('hidden');
+    this.dom.gameoverScreen.classList.add('hidden');
+    this.dom.victoryScreen.classList.add('hidden');
+    this.dom.shrineScreen.classList.add('hidden');
+    this.dom.rearThreat?.classList.add('hidden');
+    this.dom.startScreen.classList.remove('hidden');
+    this._syncRecordsUI();
+    this.syncSettingsUI();
+  }
+
+  toggleDummyAttack() {
+    this.dummyAttackOn = !this.dummyAttackOn;
+    this.enemies.setDummyAttack(this.dummyAttackOn);
+    if (this.dom.dummyAtkBtn) {
+      this.dom.dummyAtkBtn.textContent = this.dummyAttackOn ? 'DUMMY ATK: ON' : 'DUMMY ATK: OFF';
+      this.dom.dummyAtkBtn.classList.toggle('active', this.dummyAttackOn);
+    }
+  }
+
+  fillTrainingResources() {
+    if (!this.player.isAlive()) return;
+    this.player.hp = this.player.maxHp;
+    this.player.rage = this.player.maxRage;
+    this.player.runicCooldown = 0;
+    this.audio.playHealOrb();
+    this.vfx.spawnBurst(this.player.position.clone().add(new THREE.Vector3(0, 1.2, 0)), 14, 'gold', 6);
+    this._syncHud();
   }
 
   _onResize() {
@@ -197,7 +344,9 @@ export class Game {
       this.controls.setTouchOverride(forceTouchUI);
     }
 
+    const diffConf = DIFFICULTIES[this.difficulty] || DIFFICULTIES.warrior;
     this.player.reset();
+    this.player.baseParryWindow = diffConf.parryWindow;
     this.enemies.clearAll();
     this.vfx.clearOverlay();
 
@@ -217,10 +366,17 @@ export class Game {
     this.score = 0;
     this.combo = 0;
     this.comboTimer = 0;
+    this.waveBestCombo = 0;
+    this.runBestCombo = 0;
     this.runTime = 0;
-    this.endlessMode = false;
+    this.endlessMode = this.fightMode === 'endless';
     this.bossVictoryPending = false;
     this.victorySlowMoTimer = 0;
+    this.dummyAttackOn = false;
+    if (this.dom.dummyAtkBtn) {
+      this.dom.dummyAtkBtn.textContent = 'DUMMY ATK: OFF';
+      this.dom.dummyAtkBtn.classList.remove('active');
+    }
 
     this.mode = 'playing';
     this.controls.setGameplayActive(true);
@@ -232,6 +388,7 @@ export class Game {
     this._resetPhase3State();
     this.dom.victoryScreen.classList.add('hidden');
     this.dom.bossHud.classList.add('hidden');
+    this.dom.trainingBar?.classList.toggle('hidden', this.fightMode !== 'training');
     this.dom.hud.classList.remove('hidden');
     this.dom.reticle.classList.remove('hidden');
 
@@ -242,6 +399,7 @@ export class Game {
 
   continueEndless() {
     this.audio.unlock();
+    this.fightMode = 'endless';
     this.endlessMode = true;
     this.bossVictoryPending = false;
     this.victorySlowMoTimer = 0;
@@ -305,6 +463,19 @@ export class Game {
     }
     if (this.dom.pauseTouchBtn) {
       this.dom.pauseTouchBtn.textContent = this.controls.touchEnabled ? 'UI: FULL' : 'UI: MINIMAL';
+    }
+    if (this.dom.pauseHapticsBtn) {
+      this.dom.pauseHapticsBtn.textContent = this.hapticsEnabled ? 'Haptics: ON' : 'Haptics: OFF';
+    }
+    if (this.dom.diffBtns) {
+      for (const [k, btn] of Object.entries(this.dom.diffBtns)) {
+        btn?.classList.toggle('active', k === this.difficulty);
+      }
+    }
+    if (this.dom.modeCards) {
+      for (const [k, card] of Object.entries(this.dom.modeCards)) {
+        card?.classList.toggle('active', k === this.fightMode);
+      }
     }
   }
 
@@ -508,14 +679,14 @@ export class Game {
     const res = target.takeFinisher(this.player.position, this.audio, 150);
     if (res.outcome === 'ignored') return;
 
-    this.combo += 2;
-    this.comboTimer = 3.6;
-    this.score += 500;
+    this._bumpCombo(2);
+    this._addScore(500);
     this.player.addRage(18);
     this.hitStopTimer = Math.max(this.hitStopTimer, 0.075);
     this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.85);
     this.zoomPulse = Math.max(this.zoomPulse, 1.0);
     this.parryFlashTimer = 0.25;
+    this.vibrate([30, 26, 48]);
     // Keep the close-up camera on the impact
     this.finisherTimer = Math.max(this.finisherTimer, 0.3);
 
@@ -572,7 +743,11 @@ export class Game {
     this.controls.setGameplayActive(false);
     this.dom.reticle.classList.add('hidden');
     this.dom.bossHud.classList.add('hidden');
-    this.dom.shrineTitle.textContent = `WAVE ${this.wave} CLEARED`;
+    const headerLabel =
+      this.fightMode === 'bossrush'
+        ? `BOSS ${this.wave} VANQUISHED`
+        : `WAVE ${this.wave} CLEARED`;
+    this.dom.shrineTitle.textContent = headerLabel;
     this._refreshShrine();
     this.dom.shrineScreen.classList.remove('hidden');
   }
@@ -624,9 +799,62 @@ export class Game {
     }
   }
 
+  _bumpCombo(amount = 1) {
+    this.combo += amount;
+    this.comboMaxTime = 3.6;
+    this.comboTimer = this.comboMaxTime;
+    if (this.combo > this.waveBestCombo) this.waveBestCombo = this.combo;
+    if (this.combo > this.runBestCombo) this.runBestCombo = this.combo;
+  }
+
+  _addScore(pts) {
+    const mult = (DIFFICULTIES[this.difficulty] || DIFFICULTIES.warrior).scoreMult;
+    this.score += Math.round(pts * mult);
+    if (this.fightMode !== 'training' && this.score > (this.records.highScore || 0)) {
+      this.records.highScore = this.score;
+      this._saveRecords();
+    }
+  }
+
   _beginWave(waveNum) {
     this.wave = waveNum;
-    this.enemies.spawnWave(waveNum, this.player.position);
+    this.waveBestCombo = 0;
+    const diff = DIFFICULTIES[this.difficulty] || DIFFICULTIES.warrior;
+
+    if (this.fightMode === 'training') {
+      this.enemies.spawnTrainingDummy(this.player.position);
+      this.enemies.setDummyAttack(this.dummyAttackOn);
+      this.audio.playWaveBanner();
+      this._showBanner('TRAINING ARENA', 'PRACTICE AXE, TWIN BLADES, GRAPPLE & PARRY');
+      return;
+    }
+
+    if (this.fightMode === 'bossrush') {
+      const variant = BOSS_RUSH_ORDER[Math.min(waveNum - 1, BOSS_RUSH_ORDER.length - 1)];
+      const boss = this.enemies.spawnBossByVariant(variant, waveNum + 2, this.player.position, diff);
+      this.audio.playWaveBanner();
+      this._showBanner(`BOSS RUSH · ${waveNum}/3`, `${boss.name} CHALLENGES YOU`);
+      return;
+    }
+
+    if (this.fightMode === 'endless') {
+      if (waveNum - 1 > (this.records.bestEndlessWave || 0)) {
+        this.records.bestEndlessWave = waveNum - 1;
+        this._saveRecords();
+      }
+      this.enemies.spawnEndlessWave(waveNum, this.player.position, diff);
+      this.audio.playWaveBanner();
+      const isMiniBoss = waveNum % 4 === 0;
+      const boss = this.enemies.getActiveBoss();
+      this._showBanner(
+        isMiniBoss ? `ENDLESS WAVE ${waveNum} · BOSS` : `ENDLESS WAVE ${waveNum}`,
+        isMiniBoss && boss ? `${boss.name} ENTERS THE CRUCIBLE` : WAVE_SUBTITLES[(waveNum - 1) % WAVE_SUBTITLES.length]
+      );
+      return;
+    }
+
+    // Standard Campaign (3 Waves + Titan Boss)
+    this.enemies.spawnWave(waveNum, this.player.position, diff);
     this.audio.playWaveBanner();
 
     const isBossWave = waveNum === 3 || (waveNum > 3 && waveNum % 3 === 0);
@@ -722,9 +950,8 @@ export class Game {
         hitCount++;
         if (res.outcome === 'guard_broken') brokeGuard = true;
         if (res.outcome !== 'blocked') {
-          this.combo++;
-          this.comboTimer = 3.2;
-          this.score += res.damageApplied * (1 + Math.min(4, Math.floor(this.combo / 4)));
+          this._bumpCombo(1);
+          this._addScore(res.damageApplied * (1 + Math.min(4, Math.floor(this.combo / 4))));
           this.player.addRage(strike.heavy ? 12 : 7);
           if (this.player.rageActive) {
             this.player.hp = Math.min(this.player.maxHp, this.player.hp + 5);
@@ -741,6 +968,7 @@ export class Game {
       this.shakeTrauma = Math.min(1, this.shakeTrauma + (strike.heavy || brokeGuard ? 0.52 : 0.24));
       if (strike.heavy || brokeGuard) {
         this.zoomPulse = Math.max(this.zoomPulse, 0.85);
+        this.vibrate([22]);
       }
     } else if (strike.heavy) {
       // Heavy ground slam still packs subtle camera punch even on miss
@@ -751,21 +979,40 @@ export class Game {
 
   _onEnemyKilled(enemy) {
     this.kills++;
-    this.score += enemy.isBoss ? 1200 : enemy.isBrute ? 250 : 120;
+    if (this.fightMode !== 'training') {
+      this.records.totalKills = (this.records.totalKills || 0) + 1;
+      this._saveRecords();
+    }
+    this._addScore(enemy.isBoss ? 1200 : enemy.isBrute ? 250 : 120);
 
     // Defeated enemies drop glowing Ember Shards that magnetize to the player
-    this.pickups.spawnShards(enemy.position, enemy.isBoss ? 28 : enemy.isBrute ? 6 : 3);
-    if (enemy.isBoss && !this.endlessMode && !this.bossVictoryPending) {
+    this.pickups.spawnShards(enemy.position, enemy.isBoss ? 22 : enemy.isBrute ? 6 : 3);
+
+    const isFinalCampaignBoss = this.fightMode === 'campaign' && enemy.isBoss && !this.endlessMode;
+    const isFinalBossRush = this.fightMode === 'bossrush' && this.wave >= BOSS_RUSH_ORDER.length && enemy.isBoss;
+
+    if ((isFinalCampaignBoss || isFinalBossRush) && !this.bossVictoryPending) {
+      if (isFinalBossRush) {
+        if (!this.records.bestBossRushTime || this.runTime < this.records.bestBossRushTime) {
+          this.records.bestBossRushTime = this.runTime;
+          this._saveRecords();
+        }
+      }
       this.bossVictoryPending = true;
       this.victorySlowMoTimer = 1.65;
       this.hitStopTimer = 0.06;
       this.zoomPulse = 1.1;
       this.shakeTrauma = 0.72;
-      this._showBanner('TITAN VANQUISHED', 'THE SUMMIT IS YOURS');
+      this.vibrate([34, 30, 55]);
+      this._showBanner(
+        isFinalBossRush ? 'BOSS RUSH CONQUERED' : 'TITAN VANQUISHED',
+        'THE SUMMIT IS YOURS'
+      );
     } else if (enemy.isBoss) {
       this.victorySlowMoTimer = 0.85;
       this.zoomPulse = 0.9;
       this.shakeTrauma = 0.6;
+      this.vibrate([26, 20, 38]);
     }
   }
 
@@ -787,15 +1034,40 @@ export class Game {
     });
 
     if (res.outcome !== 'ignored') {
-      this.combo++;
-      this.comboTimer = 3.2;
-      this.score += Math.max(25, res.damageApplied * 2);
+      this._bumpCombo(1);
+      this._addScore(Math.max(25, res.damageApplied * 2));
       this.player.addRage(8);
       if (this.player.rageActive) {
         this.player.hp = Math.min(this.player.maxHp, this.player.hp + 5);
       }
       this.hitStopTimer = Math.max(this.hitStopTimer, 0.042);
       this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.32);
+      if (res.outcome === 'killed') {
+        this._onEnemyKilled(enemy);
+      }
+    }
+  }
+
+  _resolveChainEnemyHit(enemy) {
+    const rageBonus = this.player.rageActive ? 1.5 : 1.0;
+    const res = enemy.takeHit({
+      attackerPos: this.player.position,
+      damage: Math.round(24 * rageBonus * this.player.damageMult),
+      stagger: 34,
+      breaksGuard: true,
+      knockback: 0,
+      isHeavy: true,
+      isRangedAxe: true,
+      audio: this.audio
+    });
+    if (res.outcome !== 'ignored') {
+      this._bumpCombo(1);
+      this._addScore(Math.max(30, res.damageApplied * 2));
+      this.player.addRage(10);
+      this.hitStopTimer = Math.max(this.hitStopTimer, 0.036);
+      this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.34);
+      this.zoomPulse = Math.max(this.zoomPulse, 0.55);
+      this.vibrate([18]);
       if (res.outcome === 'killed') {
         this._onEnemyKilled(enemy);
       }
@@ -817,9 +1089,8 @@ export class Game {
     });
 
     if (res.outcome !== 'ignored') {
-      this.combo++;
-      this.comboTimer = 3.2;
-      this.score += Math.max(40, res.damageApplied * 2);
+      this._bumpCombo(1);
+      this._addScore(Math.max(40, res.damageApplied * 2));
       this.player.addRage(10);
       if (this.player.rageActive) {
         this.player.hp = Math.min(this.player.maxHp, this.player.hp + 5);
@@ -834,13 +1105,13 @@ export class Game {
 
   _triggerParryEffects() {
     this.parries++;
-    this.combo++;
-    this.comboTimer = 3.6;
-    this.score += 180;
+    this._bumpCombo(1);
+    this._addScore(180);
     this.hitStopTimer = 0.056;
     this.zoomPulse = 1.0;
     this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.55);
     this.parryFlashTimer = 0.22;
+    this.vibrate([18, 22, 32]);
 
     // Area shockwave staggers nearby regular enemies (Boss handles its own parry stagger)
     for (const e of this.enemies.enemies) {
@@ -974,15 +1245,36 @@ export class Game {
       this.dom.touchDodgeFill.style.setProperty('--cd', `${dodgePct}%`);
     }
 
-    // Axe Chip + Dynamic Throw/Recall Button
-    const axeOut = p.axeState !== 'held';
-    this.dom.axeChip.textContent = axeOut ? 'RECALL AXE [R]' : 'AXE READY [R]';
-    this.dom.axeChip.classList.toggle('embedded', axeOut);
-    this.dom.touchAxe.classList.toggle('recall-ready', axeOut);
-    if (this.dom.touchAxeIcon) {
-      this.dom.touchAxeIcon.textContent = axeOut ? '🧲' : '🪓';
+    // Dual Weapon Stance HUD + Dynamic Throw/Recall/Grapple Button
+    const isBlades = p.weaponStance === 'blades';
+    const axeOut = !isBlades && p.axeState !== 'held';
+    if (this.dom.weaponChip) {
+      this.dom.weaponChip.textContent = isBlades ? '🔥 BLADES [2/C]' : '🪓 AXE [2/C]';
+      this.dom.weaponChip.classList.toggle('blades-mode', isBlades);
     }
-    this.dom.touchAxeLabel.textContent = axeOut ? 'RECALL' : 'THROW';
+    if (this.dom.touchWeapon) {
+      this.dom.touchWeapon.classList.toggle('blades-active', isBlades);
+      if (this.dom.touchWeaponIcon) this.dom.touchWeaponIcon.textContent = isBlades ? '🪓' : '🔥';
+      if (this.dom.touchWeaponLabel) this.dom.touchWeaponLabel.textContent = isBlades ? 'AXE' : 'BLADES';
+    }
+
+    if (isBlades) {
+      this.dom.axeChip.textContent = 'CHAIN HOOK [R]';
+      this.dom.axeChip.classList.remove('embedded');
+      this.dom.touchAxe.classList.remove('recall-ready');
+      this.dom.touchAxe.classList.add('grapple-ready');
+      if (this.dom.touchAxeIcon) this.dom.touchAxeIcon.textContent = '⛓';
+      this.dom.touchAxeLabel.textContent = 'GRAPPLE';
+    } else {
+      this.dom.axeChip.textContent = axeOut ? 'RECALL AXE [R]' : 'AXE READY [R]';
+      this.dom.axeChip.classList.toggle('embedded', axeOut);
+      this.dom.touchAxe.classList.remove('grapple-ready');
+      this.dom.touchAxe.classList.toggle('recall-ready', axeOut);
+      if (this.dom.touchAxeIcon) {
+        this.dom.touchAxeIcon.textContent = axeOut ? '🧲' : '🪓';
+      }
+      this.dom.touchAxeLabel.textContent = axeOut ? 'RECALL' : 'THROW';
+    }
 
     // Boss HUD sync
     const boss = this.enemies.getActiveBoss();
@@ -1001,15 +1293,30 @@ export class Game {
       this.dom.bossHud.classList.add('hidden');
     }
 
-    // Wave & Combo
-    this.dom.waveLabel.textContent = `WAVE ${this.wave}`;
-    this.dom.foesLabel.textContent = `${this.enemies.getAliveCount()} FOES`;
+    // Wave / Mode Header & Style Combo Ranker
+    if (this.fightMode === 'training') {
+      this.dom.waveLabel.textContent = 'TRAINING ARENA';
+      this.dom.foesLabel.textContent = this.dummyAttackOn ? 'SPARRING ON' : 'FREE PRACTICE';
+    } else if (this.fightMode === 'bossrush') {
+      this.dom.waveLabel.textContent = `BOSS RUSH ${this.wave}/3`;
+      this.dom.foesLabel.textContent = DIFFICULTIES[this.difficulty].label;
+    } else {
+      this.dom.waveLabel.textContent = this.fightMode === 'endless' ? `ENDLESS ${this.wave}` : `WAVE ${this.wave}`;
+      this.dom.foesLabel.textContent = `${this.enemies.getAliveCount()} FOES`;
+    }
 
     if (this.combo >= 2) {
-      this.dom.comboBadge.classList.remove('hidden');
+      const style = getStyleRankInfo(this.combo);
+      this.dom.comboBadge.className = `combo-badge ${style.cls}`;
       this.dom.comboCount.textContent = String(this.combo);
+      if (this.dom.comboRank) this.dom.comboRank.textContent = style.rank;
+      if (this.dom.comboTitle) this.dom.comboTitle.textContent = style.title;
+      if (this.dom.comboTimerFill) {
+        const timerPct = Math.max(0, Math.min(100, (this.comboTimer / this.comboMaxTime) * 100));
+        this.dom.comboTimerFill.style.width = `${timerPct}%`;
+      }
     } else {
-      this.dom.comboBadge.classList.add('hidden');
+      this.dom.comboBadge.className = 'combo-badge hidden';
     }
 
     // Screen Vignettes
@@ -1022,12 +1329,109 @@ export class Game {
     this.dom.touchLock.classList.toggle('active', Boolean(this.lockTarget));
     this._updateLockReticle();
     this._updateExecutePrompt();
+    this._renderThreatRadar();
+  }
+
+  _renderThreatRadar() {
+    const ctx = this.radarCtx;
+    if (!ctx) return;
+
+    const size = 88;
+    const half = size * 0.5;
+    const maxRange = 22;
+    ctx.clearRect(0, 0, size, size);
+
+    // Subtle concentric range rings
+    ctx.strokeStyle = 'rgba(245, 185, 82, 0.16)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(half, half, 18, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(half, half, 34, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Forward camera view cone (pointing UP on radar)
+    ctx.fillStyle = 'rgba(118, 236, 255, 0.09)';
+    ctx.beginPath();
+    ctx.moveTo(half, half);
+    ctx.arc(half, half, 40, -Math.PI * 0.5 - 0.52, -Math.PI * 0.5 + 0.52);
+    ctx.closePath();
+    ctx.fill();
+
+    const pPos = this.player.position;
+    const cosY = Math.cos(this.cameraYaw);
+    const sinY = Math.sin(this.cameraYaw);
+    let rearAttackDetected = false;
+
+    for (const e of this.enemies.enemies) {
+      if (!e.isAlive()) continue;
+      const dx = e.position.x - pPos.x;
+      const dz = e.position.z - pPos.z;
+      // Transform world offset into camera-aligned radar space (camRight = +X, camForward = -Z -> radar up = -Y)
+      const camRight = dx * cosY - dz * sinY;
+      const camFwd = -dx * sinY - dz * cosY;
+
+      const normX = THREE.MathUtils.clamp(camRight / maxRange, -1, 1);
+      const normY = THREE.MathUtils.clamp(-camFwd / maxRange, -1, 1);
+      const len = Math.hypot(normX, normY);
+      const clampedScale = len > 0.92 ? 0.92 / len : 1;
+      const rx = half + normX * clampedScale * 38;
+      const ry = half + normY * clampedScale * 38;
+
+      const windingUp = e.isWindingUp && e.isWindingUp();
+      if (windingUp && camFwd < 0.25) {
+        rearAttackDetected = true;
+      }
+
+      if (windingUp) {
+        ctx.strokeStyle = '#ffd56b';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(rx, ry, e.isBoss ? 7 : 5.5, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      ctx.fillStyle = windingUp ? '#ff3b28' : e.isBoss ? '#ffb84d' : e.isTrainingDummy ? '#76ecff' : '#e6533c';
+      ctx.beginPath();
+      ctx.arc(rx, ry, e.isBoss ? 4.4 : 3.0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Center player chevron
+    ctx.fillStyle = '#76ecff';
+    ctx.beginPath();
+    ctx.moveTo(half, half - 4.5);
+    ctx.lineTo(half - 3.5, half + 3.5);
+    ctx.lineTo(half + 3.5, half + 3.5);
+    ctx.closePath();
+    ctx.fill();
+
+    // Rear threat warning arc on radar rim + HUD alert pill
+    if (rearAttackDetected) {
+      ctx.strokeStyle = 'rgba(255, 58, 42, 0.95)';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(half, half, 41, Math.PI * 0.2, Math.PI * 0.8);
+      ctx.stroke();
+    }
+    this.dom.threatRadar?.classList.toggle('rear-alert', rearAttackDetected);
+    this.dom.rearThreat?.classList.toggle('hidden', !rearAttackDetected || this.mode !== 'playing');
   }
 
   _triggerGameOver() {
+    if (this.fightMode === 'endless' && this.wave > (this.records.bestEndlessWave || 0)) {
+      this.records.bestEndlessWave = this.wave;
+    }
+    if (this.fightMode !== 'training' && this.score > (this.records.highScore || 0)) {
+      this.records.highScore = this.score;
+    }
+    this._saveRecords();
+
     this.mode = 'gameover';
     this.controls.setGameplayActive(false);
     this._leaveCombatUI();
+    this.dom.rearThreat?.classList.add('hidden');
     this.dom.reticle.classList.add('hidden');
     this.dom.bossHud.classList.add('hidden');
     this.dom.statWave.textContent = String(this.wave);
@@ -1038,11 +1442,31 @@ export class Game {
   }
 
   _triggerVictory() {
+    if (this.score > (this.records.highScore || 0)) {
+      this.records.highScore = this.score;
+    }
+    this._saveRecords();
+
     this.mode = 'victory';
     this.controls.setGameplayActive(false);
     this._leaveCombatUI();
+    this.dom.rearThreat?.classList.add('hidden');
     this.dom.reticle.classList.add('hidden');
     this.dom.bossHud.classList.add('hidden');
+
+    const isRush = this.fightMode === 'bossrush';
+    if (this.dom.vicCrest) {
+      this.dom.vicCrest.textContent = isRush ? 'GAUNTLET CONQUERED' : 'TITAN VANQUISHED';
+    }
+    if (this.dom.vicHeading) {
+      this.dom.vicHeading.textContent = isRush ? 'CHAMPION OF BOSS RUSH' : 'VICTORY AT THE SUMMIT';
+    }
+    if (this.dom.vicSubtitle) {
+      this.dom.vicSubtitle.textContent = isRush
+        ? 'You defeated the Executioner, Glacier Valkyrie, and Ignis Frost Titan back-to-back!'
+        : 'You shattered the Ignis Frost Titan and claimed the Fire Temple peak.';
+    }
+
     this.dom.vicWaves.textContent = String(this.wave);
     this.dom.vicParries.textContent = String(this.parries);
     const secs = Math.max(1, Math.round(this.runTime));
@@ -1119,6 +1543,17 @@ export class Game {
       // Process player input triggers immediately so controls never feel dropped during hit-stop
       const aimTarget = this._computeAimTargetPoint();
       if (!this.bossVictoryPending) {
+        if (input.weapon) {
+          const newStance = this.player.toggleWeaponStance();
+          if (newStance) {
+            this.vfx.spawnCallout(
+              this.player.position.clone().add(new THREE.Vector3(0, 2.35, 0)),
+              newStance === 'blades' ? 'TWIN BLADES OF ASH' : 'FROST LEVIATHAN AXE',
+              newStance === 'blades' ? 'callout-heavy' : 'callout-interrupt',
+              0.75
+            );
+          }
+        }
         if (input.execute && this._tryExecute()) {
           // Finisher started
         } else if (input.dodge) {
@@ -1127,7 +1562,7 @@ export class Game {
           if (input.rage) this.player.activateRage();
           if (input.runic) this.player.triggerRunicSlam(this.cameraYaw);
           if (input.axe) {
-            const axeOutcome = this.player.triggerAxeAction(this.cameraYaw, aimTarget);
+            const axeOutcome = this.player.triggerAxeAction(this.cameraYaw, aimTarget, this.enemies.enemies);
             if (axeOutcome && axeOutcome.rippedEnemy) {
               this._resolveAxeEnemyHit(axeOutcome.rippedEnemy, 'rip');
             }
@@ -1178,6 +1613,7 @@ export class Game {
 
       const playerCallbacks = {
         onAxeHitEnemy: (enemy, mode) => this._resolveAxeEnemyHit(enemy, mode),
+        onChainHitEnemy: (enemy) => this._resolveChainEnemyHit(enemy),
         onRunicHitEnemy: (enemy) => this._resolveRunicEnemyHit(enemy)
       };
 
@@ -1193,10 +1629,12 @@ export class Game {
         this.hitStopTimer = Math.max(this.hitStopTimer, 0.048);
         this.zoomPulse = Math.max(this.zoomPulse, 0.8);
         this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.45);
+        this.vibrate([24]);
       }
-      if (playerEvents.axeCaught) {
+      if (playerEvents.axeCaught || playerEvents.chainHooked) {
         this.zoomPulse = Math.max(this.zoomPulse, 0.55);
         this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.22);
+        this.vibrate([16]);
       }
 
       const combatCallbacks = {
@@ -1227,21 +1665,36 @@ export class Game {
       const activeBoss = this.enemies.getActiveBoss();
       this.audio.setBossDrums(Boolean(activeBoss), activeBoss ? 1 - activeBoss.hp / activeBoss.maxHp : 0);
 
-      // Check Game Over
+      // Check Game Over (Training Arena auto-refills player HP so practice is never interrupted!)
       if (!this.player.isAlive()) {
-        this._syncHud();
-        this._triggerGameOver();
-        return;
+        if (this.fightMode === 'training') {
+          this.player.hp = this.player.maxHp;
+          this.player.state = 'idle';
+          this.vfx.spawnCallout(this.player.position.clone().add(new THREE.Vector3(0, 2.3, 0)), 'TRAINING REVIVE', 'callout-heal');
+        } else {
+          this._syncHud();
+          this._triggerGameOver();
+          return;
+        }
       }
 
-      // Check Wave Completion -> magnetize Ember Shards & open Upgrade Shrine
-      if (!this.bossVictoryPending && this.enemies.getAliveCount() === 0) {
+      // Check Wave Completion -> award Style Rank bonus shards, magnetize Ember Shards & open Upgrade Shrine
+      if (this.fightMode !== 'training' && !this.bossVictoryPending && this.enemies.getAliveCount() === 0) {
         if (!this.waveClearPending) {
           this.waveClearPending = true;
           this.waveTimer = 1.45;
           this.pickups.magnetAll();
-          this._showBanner(`WAVE ${this.wave} CLEARED`, '+25 VITALITY · GATHERING EMBERS');
-          this.player.hp = Math.min(this.player.maxHp, this.player.hp + 25);
+          const rankBonus = getStyleRankInfo(this.waveBestCombo);
+          if (rankBonus.bonus > 0) {
+            this.embers += rankBonus.bonus;
+          }
+          const healAmt = this.fightMode === 'bossrush' ? 35 : 25;
+          const bonusTxt = rankBonus.bonus > 0 ? ` · +${rankBonus.bonus} ${rankBonus.rank} RANK EMBERS` : ' · GATHERING EMBERS';
+          this._showBanner(
+            this.fightMode === 'bossrush' ? `BOSS ${this.wave} DEFEATED` : `WAVE ${this.wave} CLEARED`,
+            `+${healAmt} VITALITY${bonusTxt}`
+          );
+          this.player.hp = Math.min(this.player.maxHp, this.player.hp + healAmt);
           this.vfx.spawnBurst(this.player.position.clone().add(new THREE.Vector3(0, 1.2, 0)), 16, 'gold', 6);
         } else {
           this.waveTimer -= simDt;

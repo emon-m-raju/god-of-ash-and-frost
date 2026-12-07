@@ -1,7 +1,8 @@
 /**
- * Hybrid Dual Controls:
- * - Always-accessible On-Screen Fight Buttons & Virtual Joystick (Desktop + Mobile, toggleable UI: FULL / MINIMAL)
- * - Simultaneous Mouse (Pointer Lock + Click-and-Drag fallback) + Keyboard (WASD/Arrows, Q/E orbit, combat keys)
+ * Hybrid Dual Controls + True Simultaneous Mobile Multi-Touch:
+ * - Independent touch.identifier tracking so Left Thumb (Joystick), Right Thumb (Camera Swipe),
+ *   and Fight Button taps/holds operate simultaneously with zero cross-talk or canvas bleed.
+ * - Full Desktop Mouse (Pointer Lock + Click-and-Drag fallback) + Keyboard (WASD/Arrows, Q/E, 1/2/C/R/F/G/E/Shift/Space).
  */
 export class ControlsManager {
   constructor(canvas, elements) {
@@ -17,14 +18,21 @@ export class ControlsManager {
       window.matchMedia('(pointer: coarse)').matches;
 
     // Default to FULL UI on both desktop and mobile so on-screen fight buttons are always accessible
-    this.touchOverride = true; // true = UI: FULL, false = UI: MINIMAL, null = FULL
-    this.touchEnabled = true;
+    let savedUi = null;
+    try {
+      savedUi = window.localStorage.getItem('god-of-ash-ui-full');
+    } catch {
+      savedUi = null;
+    }
+    this.touchOverride = savedUi === 'false' ? false : true;
+    this.touchEnabled = this.touchOverride;
 
     // One-frame queued action triggers
     this.queuedActions = {
       light: false,
       heavy: false,
       axe: false,
+      weapon: false,
       runic: false,
       lock: false,
       execute: false,
@@ -46,24 +54,30 @@ export class ControlsManager {
     this._dragLastY = 0;
     this._didDrag = false;
 
-    // Touch / Virtual Joystick state
-    this.joyPointerId = null;
+    // Multi-touch independent identifiers (Touch API) + Desktop Mouse Joystick fallback
+    this.joyTouchId = null;
+    this.joyPointerId = null; // non-touch mouse drag on virtual stick
     this.joyOriginX = 0;
     this.joyOriginY = 0;
     this.joyMoveX = 0;
     this.joyMoveY = 0;
 
-    this.camPointerId = null;
+    this.camTouchId = null;
     this.camLastX = 0;
     this.camLastY = 0;
 
+    this.shieldTouchIds = new Set();
+    this.shieldMouseHeld = false;
     this.touchShieldHeld = false;
-    this.shieldPointerId = null;
+
+    // Portrait orientation overlay state
+    this._rotateDismissed = false;
 
     this._bindKeyboard();
     this._bindMouse();
-    this._bindTouchControls();
+    this._bindMultiTouchControls();
     this._protectHudButtons();
+    this._bindOrientationCheck();
     this._syncTouchVisibility();
   }
 
@@ -71,11 +85,14 @@ export class ControlsManager {
     this.isGameplayActive = active;
     if (!active) {
       this.keys.clear();
+      this.shieldTouchIds.clear();
+      this.shieldMouseHeld = false;
       this.touchShieldHeld = false;
+      this.el.touchShield?.classList.remove('pressed');
       this._mouseDown = false;
       this._didDrag = false;
       this._resetJoystick();
-      this.camPointerId = null;
+      this.camTouchId = null;
       if (document.pointerLockElement === this.canvas) {
         document.exitPointerLock?.();
       }
@@ -89,12 +106,22 @@ export class ControlsManager {
 
   toggleTouchUI() {
     this.touchOverride = !this.touchEnabled;
+    try {
+      window.localStorage.setItem('god-of-ash-ui-full', String(this.touchOverride));
+    } catch {
+      // ignore storage errors
+    }
     this._syncTouchVisibility();
     return this.touchEnabled;
   }
 
   setTouchOverride(val) {
-    this.touchOverride = val === null ? true : val;
+    this.touchOverride = val === null ? true : Boolean(val);
+    try {
+      window.localStorage.setItem('god-of-ash-ui-full', String(this.touchOverride));
+    } catch {
+      // ignore storage errors
+    }
     this._syncTouchVisibility();
   }
 
@@ -102,13 +129,47 @@ export class ControlsManager {
     this.touchEnabled = this.touchOverride !== null ? this.touchOverride : true;
     this.el.touchControls.classList.remove('hidden');
     this.el.touchControls.classList.toggle('ui-minimal', !this.touchEnabled);
-    this.el.desktopLegend.classList.toggle('hidden', this.isNativeTouch);
+    this.el.desktopLegend.classList.toggle('hidden', this.isNativeTouch || window.innerWidth <= 900);
     const locked = document.pointerLockElement === this.canvas;
     if (this.el.pointerHint) {
       this.el.pointerHint.classList.toggle('hidden', this.isNativeTouch || locked || !this.isGameplayActive);
     }
-    this.el.touchToggleBtn.classList.toggle('active', this.touchEnabled);
-    this.el.touchToggleBtn.textContent = this.touchEnabled ? 'UI: FULL' : 'UI: MINIMAL';
+    if (this.el.touchToggleBtn) {
+      this.el.touchToggleBtn.classList.toggle('active', this.touchEnabled);
+      this.el.touchToggleBtn.textContent = this.touchEnabled ? 'UI: FULL' : 'UI: MINIMAL';
+    }
+  }
+
+  _bindOrientationCheck() {
+    const checkOrientation = () => {
+      this._syncTouchVisibility();
+      if (!this.el.rotateOverlay) return;
+      const isPortrait = window.innerHeight > window.innerWidth * 1.05;
+      const isPhoneSized = window.innerWidth <= 900 && (this.isNativeTouch || window.innerWidth <= 620);
+      if (!isPortrait) {
+        // Auto-hide in landscape
+        this.el.rotateOverlay.classList.add('hidden');
+      } else if (isPhoneSized && !this._rotateDismissed) {
+        this.el.rotateOverlay.classList.remove('hidden');
+      } else {
+        this.el.rotateOverlay.classList.add('hidden');
+      }
+    };
+
+    if (this.el.dismissRotateBtn) {
+      for (const evt of ['pointerdown', 'mousedown', 'touchstart']) {
+        this.el.dismissRotateBtn.addEventListener(evt, (e) => e.stopPropagation());
+      }
+      this.el.dismissRotateBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this._rotateDismissed = true;
+        this.el.rotateOverlay?.classList.add('hidden');
+      });
+    }
+
+    window.addEventListener('resize', checkOrientation);
+    window.addEventListener('orientationchange', checkOrientation);
+    checkOrientation();
   }
 
   requestPointerLockIfDesktop() {
@@ -124,13 +185,17 @@ export class ControlsManager {
   }
 
   _protectHudButtons() {
-    // Prevent top-right utility buttons & legend toggle from leaking clicks to the canvas
+    // Prevent utility buttons, training bar buttons & status chips from leaking clicks to canvas
     const hudBtns = [
       this.el.gfxBtn,
       this.el.muteBtn,
       this.el.touchToggleBtn,
       this.el.pauseBtn,
-      this.el.legendToggleBtn
+      this.el.legendToggleBtn,
+      this.el.weaponChip,
+      this.el.dummyAtkBtn,
+      this.el.trainingFillBtn,
+      this.el.trainingExitBtn
     ];
     for (const btn of hudBtns) {
       if (!btn) continue;
@@ -162,12 +227,14 @@ export class ControlsManager {
         this.queuedActions.heavy = true;
       } else if (e.code === 'KeyR') {
         this.queuedActions.axe = true;
+      } else if (e.code === 'Digit2' || e.code === 'Numpad2' || e.code === 'KeyC') {
+        this.queuedActions.weapon = true;
       } else if (e.code === 'Digit1' || e.code === 'Numpad1') {
         this.queuedActions.runic = true;
       } else if (e.code === 'Space') {
         e.preventDefault();
         this.queuedActions.dodge = true;
-      } else if (e.code === 'KeyG' || e.code === 'KeyX' || e.code === 'KeyC') {
+      } else if (e.code === 'KeyG' || e.code === 'KeyX') {
         this.queuedActions.rage = true;
       } else if (e.code === 'Tab') {
         this.queuedActions.lock = true;
@@ -184,9 +251,14 @@ export class ControlsManager {
 
     window.addEventListener('blur', () => {
       this.keys.clear();
+      this.shieldTouchIds.clear();
+      this.shieldMouseHeld = false;
       this.touchShieldHeld = false;
+      this.el.touchShield?.classList.remove('pressed');
       this._mouseDown = false;
       this._didDrag = false;
+      this._resetJoystick();
+      this.camTouchId = null;
     });
   }
 
@@ -260,14 +332,14 @@ export class ControlsManager {
     });
   }
 
-  _bindTouchControls() {
+  _bindMultiTouchControls() {
     const joyZone = this.el.joystickZone;
     const joyBase = this.el.joystickBase;
     const joyKnob = this.el.joystickKnob;
     const camZone = this.el.cameraTouchZone;
 
     const updateStick = (clientX, clientY) => {
-      const maxR = (joyBase.clientWidth || 110) * 0.4;
+      const maxR = (joyBase.clientWidth || 110) * 0.42;
       let dx = clientX - this.joyOriginX;
       let dy = clientY - this.joyOriginY;
       const len = Math.hypot(dx, dy);
@@ -280,7 +352,7 @@ export class ControlsManager {
       const nx = dx / maxR;
       const ny = -dy / maxR; // screen up = forward (+1)
       const mag = Math.hypot(nx, ny);
-      if (mag < 0.12) {
+      if (mag < 0.1) {
         this.joyMoveX = 0;
         this.joyMoveY = 0;
       } else {
@@ -289,14 +361,32 @@ export class ControlsManager {
       }
     };
 
-    for (const evt of ['mousedown', 'touchstart']) {
-      joyZone.addEventListener(evt, (e) => {
-        e.stopPropagation();
+    // --- 1. Virtual Thumbstick: True Touch-Identifier Tracking + Desktop Mouse Drag ---
+    joyZone.addEventListener(
+      'touchstart',
+      (e) => {
         e.preventDefault();
-      });
-    }
+        e.stopPropagation();
+        if (this.joyTouchId !== null) return;
+        const t = e.changedTouches[0];
+        if (!t) return;
+        this.joyTouchId = t.identifier;
+        const rect = joyBase.getBoundingClientRect();
+        this.joyOriginX = rect.left + rect.width * 0.5;
+        this.joyOriginY = rect.top + rect.height * 0.5;
+        joyBase.classList.add('active');
+        updateStick(t.clientX, t.clientY);
+      },
+      { passive: false }
+    );
 
+    // Desktop mouse drag support on virtual joystick
+    joyZone.addEventListener('mousedown', (e) => {
+      e.stopPropagation();
+      e.preventDefault();
+    });
     joyZone.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'touch') return; // Handled cleanly by touchstart
       e.preventDefault();
       e.stopPropagation();
       if (this.joyPointerId !== null) return;
@@ -305,119 +395,222 @@ export class ControlsManager {
       const rect = joyBase.getBoundingClientRect();
       this.joyOriginX = rect.left + rect.width * 0.5;
       this.joyOriginY = rect.top + rect.height * 0.5;
+      joyBase.classList.add('active');
       updateStick(e.clientX, e.clientY);
     });
-
     joyZone.addEventListener('pointermove', (e) => {
-      if (e.pointerId !== this.joyPointerId) return;
+      if (e.pointerType === 'touch' || e.pointerId !== this.joyPointerId) return;
       e.preventDefault();
       updateStick(e.clientX, e.clientY);
     });
-
-    const endJoy = (e) => {
-      if (e.pointerId !== this.joyPointerId) return;
+    const endMouseJoy = (e) => {
+      if (e.pointerType === 'touch' || e.pointerId !== this.joyPointerId) return;
       this._resetJoystick();
     };
-    joyZone.addEventListener('pointerup', endJoy);
-    joyZone.addEventListener('pointercancel', endJoy);
+    joyZone.addEventListener('pointerup', endMouseJoy);
+    joyZone.addEventListener('pointercancel', endMouseJoy);
 
-    // Right-side camera swipe zone (for touch screens)
-    camZone.addEventListener('pointerdown', (e) => {
-      if (e.pointerType !== 'touch') return;
-      e.preventDefault();
-      if (this.camPointerId !== null) return;
-      this.camPointerId = e.pointerId;
-      this.camLastX = e.clientX;
-      this.camLastY = e.clientY;
-      camZone.setPointerCapture?.(e.pointerId);
-    });
-
-    camZone.addEventListener('pointermove', (e) => {
-      if (e.pointerId !== this.camPointerId) return;
-      e.preventDefault();
-      const dx = e.clientX - this.camLastX;
-      const dy = e.clientY - this.camLastY;
-      this.camLastX = e.clientX;
-      this.camLastY = e.clientY;
-      const scale = 0.0052 * this.sensitivity;
-      this.lookDeltaX += dx * scale;
-      this.lookDeltaY += dy * scale;
-    });
-
-    const endCam = (e) => {
-      if (e.pointerId === this.camPointerId) {
-        this.camPointerId = null;
+    // --- 2. Right-Side Camera Swipe Zone (Independent touch.identifier) ---
+    const startCamTouch = (e) => {
+      if (!this.isGameplayActive) return;
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        const t = e.changedTouches[i];
+        if (t.identifier === this.joyTouchId) continue;
+        if (this.camTouchId === null) {
+          e.preventDefault();
+          this.camTouchId = t.identifier;
+          this.camLastX = t.clientX;
+          this.camLastY = t.clientY;
+          break;
+        }
       }
     };
-    camZone.addEventListener('pointerup', endCam);
-    camZone.addEventListener('pointercancel', endCam);
 
-    // Action Buttons — CRITICAL INPUT RULE: stopPropagation + preventDefault on pointerdown/mousedown/touchstart
+    camZone.addEventListener('touchstart', startCamTouch, { passive: false });
+    // Also allow swiping directly on canvas on touch screens (e.g., if UI: MINIMAL is toggled on mobile/tablet)
+    this.canvas.addEventListener(
+      'touchstart',
+      (e) => {
+        if (!this.isGameplayActive) return;
+        for (let i = 0; i < e.changedTouches.length; i++) {
+          const t = e.changedTouches[i];
+          if (t.identifier === this.joyTouchId) continue;
+          if (this.camTouchId === null) {
+            e.preventDefault();
+            this.camTouchId = t.identifier;
+            this.camLastX = t.clientX;
+            this.camLastY = t.clientY;
+            break;
+          }
+        }
+      },
+      { passive: false }
+    );
+
+    // Global window touchmove/touchend/touchcancel resolves BOTH joyTouchId and camTouchId simultaneously!
+    window.addEventListener(
+      'touchmove',
+      (e) => {
+        let handled = false;
+        for (let i = 0; i < e.changedTouches.length; i++) {
+          const t = e.changedTouches[i];
+          if (t.identifier === this.joyTouchId) {
+            updateStick(t.clientX, t.clientY);
+            handled = true;
+          } else if (t.identifier === this.camTouchId) {
+            const dx = t.clientX - this.camLastX;
+            const dy = t.clientY - this.camLastY;
+            this.camLastX = t.clientX;
+            this.camLastY = t.clientY;
+            const scale = 0.0054 * this.sensitivity;
+            this.lookDeltaX += dx * scale;
+            this.lookDeltaY += dy * scale;
+            handled = true;
+          }
+        }
+        if (handled && this.isGameplayActive) {
+          e.preventDefault();
+        }
+      },
+      { passive: false }
+    );
+
+    const endGlobalTouches = (e) => {
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        const t = e.changedTouches[i];
+        if (t.identifier === this.joyTouchId) {
+          this._resetJoystick();
+        }
+        if (t.identifier === this.camTouchId) {
+          this.camTouchId = null;
+        }
+        if (this.shieldTouchIds.has(t.identifier)) {
+          this.shieldTouchIds.delete(t.identifier);
+          this._syncShieldHeldState();
+        }
+      }
+    };
+    window.addEventListener('touchend', endGlobalTouches, { passive: true });
+    window.addEventListener('touchcancel', endGlobalTouches, { passive: true });
+
+    // --- 3. On-Screen Fight Buttons (Multi-touch safe + Desktop mouse safe, zero canvas bleed) ---
     const bindTapBtn = (btn, actionKey) => {
       if (!btn) return;
-      for (const evt of ['mousedown', 'touchstart']) {
-        btn.addEventListener(evt, (e) => {
-          e.stopPropagation();
+      btn.addEventListener(
+        'touchstart',
+        (e) => {
           e.preventDefault();
-        });
-      }
+          e.stopPropagation();
+          btn.classList.add('pressed');
+          this.queuedActions[actionKey] = true;
+        },
+        { passive: false }
+      );
+      const endTouchBtn = (e) => {
+        e.stopPropagation();
+        btn.classList.remove('pressed');
+      };
+      btn.addEventListener('touchend', endTouchBtn, { passive: false });
+      btn.addEventListener('touchcancel', endTouchBtn, { passive: false });
+
+      btn.addEventListener('mousedown', (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+      });
       btn.addEventListener('pointerdown', (e) => {
+        if (e.pointerType === 'touch') return; // Handled by touchstart
         e.preventDefault();
         e.stopPropagation();
         btn.classList.add('pressed');
         this.queuedActions[actionKey] = true;
       });
-      const release = (e) => {
+      const releaseMouse = (e) => {
+        if (e && e.pointerType === 'touch') return;
         if (e) e.stopPropagation();
         btn.classList.remove('pressed');
       };
-      btn.addEventListener('pointerup', release);
-      btn.addEventListener('pointercancel', release);
-      btn.addEventListener('pointerleave', release);
+      btn.addEventListener('pointerup', releaseMouse);
+      btn.addEventListener('pointercancel', releaseMouse);
+      btn.addEventListener('pointerleave', releaseMouse);
     };
 
     bindTapBtn(this.el.touchLight, 'light');
     bindTapBtn(this.el.touchHeavy, 'heavy');
     bindTapBtn(this.el.touchAxe, 'axe');
+    bindTapBtn(this.el.touchWeapon, 'weapon');
     bindTapBtn(this.el.touchRunic, 'runic');
     bindTapBtn(this.el.touchDodge, 'dodge');
     bindTapBtn(this.el.touchRage, 'rage');
     bindTapBtn(this.el.touchLock, 'lock');
     bindTapBtn(this.el.touchExecute, 'execute');
 
-    // Shield Hold / Tap Parry Button
+    // Also allow clicking the top-left weapon chip to toggle weapon stance!
+    if (this.el.weaponChip) {
+      this.el.weaponChip.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (this.isGameplayActive) this.queuedActions.weapon = true;
+      });
+    }
+
+    // --- 4. Shield Hold / Tap Parry Button (tracks specific touch.identifier) ---
     const shieldBtn = this.el.touchShield;
     if (shieldBtn) {
-      for (const evt of ['mousedown', 'touchstart']) {
-        shieldBtn.addEventListener(evt, (e) => {
-          e.stopPropagation();
+      shieldBtn.addEventListener(
+        'touchstart',
+        (e) => {
           e.preventDefault();
-        });
-      }
-      shieldBtn.addEventListener('pointerdown', (e) => {
+          e.stopPropagation();
+          for (let i = 0; i < e.changedTouches.length; i++) {
+            this.shieldTouchIds.add(e.changedTouches[i].identifier);
+          }
+          this._syncShieldHeldState();
+        },
+        { passive: false }
+      );
+      const endShieldTouch = (e) => {
         e.preventDefault();
         e.stopPropagation();
-        this.shieldPointerId = e.pointerId;
-        shieldBtn.setPointerCapture?.(e.pointerId);
-        shieldBtn.classList.add('pressed');
-        this.touchShieldHeld = true;
-      });
-
-      const endShield = (e) => {
-        if (this.shieldPointerId !== null && e.pointerId !== this.shieldPointerId) return;
-        this.shieldPointerId = null;
-        shieldBtn.classList.remove('pressed');
-        this.touchShieldHeld = false;
+        for (let i = 0; i < e.changedTouches.length; i++) {
+          this.shieldTouchIds.delete(e.changedTouches[i].identifier);
+        }
+        this._syncShieldHeldState();
       };
-      shieldBtn.addEventListener('pointerup', endShield);
-      shieldBtn.addEventListener('pointercancel', endShield);
+      shieldBtn.addEventListener('touchend', endShieldTouch, { passive: false });
+      shieldBtn.addEventListener('touchcancel', endShieldTouch, { passive: false });
+
+      shieldBtn.addEventListener('mousedown', (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+      });
+      shieldBtn.addEventListener('pointerdown', (e) => {
+        if (e.pointerType === 'touch') return;
+        e.preventDefault();
+        e.stopPropagation();
+        shieldBtn.setPointerCapture?.(e.pointerId);
+        this.shieldMouseHeld = true;
+        this._syncShieldHeldState();
+      });
+      const endShieldMouse = (e) => {
+        if (e.pointerType === 'touch') return;
+        this.shieldMouseHeld = false;
+        this._syncShieldHeldState();
+      };
+      shieldBtn.addEventListener('pointerup', endShieldMouse);
+      shieldBtn.addEventListener('pointercancel', endShieldMouse);
     }
   }
 
+  _syncShieldHeldState() {
+    this.touchShieldHeld = this.shieldTouchIds.size > 0 || this.shieldMouseHeld;
+    this.el.touchShield?.classList.toggle('pressed', this.touchShieldHeld);
+  }
+
   _resetJoystick() {
+    this.joyTouchId = null;
     this.joyPointerId = null;
     this.joyMoveX = 0;
     this.joyMoveY = 0;
+    this.el.joystickBase?.classList.remove('active');
     if (this.el.joystickKnob) {
       this.el.joystickKnob.style.transform = 'translate(-50%, -50%)';
     }
@@ -456,6 +649,7 @@ export class ControlsManager {
       light: this.queuedActions.light,
       heavy: this.queuedActions.heavy,
       axe: this.queuedActions.axe,
+      weapon: this.queuedActions.weapon,
       runic: this.queuedActions.runic,
       lock: this.queuedActions.lock,
       execute: this.queuedActions.execute,
@@ -469,6 +663,7 @@ export class ControlsManager {
     this.queuedActions.light = false;
     this.queuedActions.heavy = false;
     this.queuedActions.axe = false;
+    this.queuedActions.weapon = false;
     this.queuedActions.runic = false;
     this.queuedActions.lock = false;
     this.queuedActions.execute = false;

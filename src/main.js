@@ -5,6 +5,9 @@ const dom = {
   hitVignette: document.getElementById('hit-vignette'),
   rageVignette: document.getElementById('rage-vignette'),
   parryFlash: document.getElementById('parry-flash'),
+  rearThreat: document.getElementById('rear-threat-indicator'),
+  rotateOverlay: document.getElementById('rotate-overlay'),
+  dismissRotateBtn: document.getElementById('btn-dismiss-rotate'),
   worldOverlay: document.getElementById('world-overlay'),
   executePrompt: document.getElementById('execute-prompt'),
   reticle: document.getElementById('reticle'),
@@ -16,6 +19,7 @@ const dom = {
   rageLabel: document.getElementById('rage-label'),
   rageText: document.getElementById('rage-text'),
   rageFill: document.getElementById('rage-fill'),
+  weaponChip: document.getElementById('weapon-chip'),
   axeChip: document.getElementById('axe-chip'),
   runicChip: document.getElementById('runic-chip'),
   runicChipFill: document.getElementById('runic-chip-fill'),
@@ -23,10 +27,21 @@ const dom = {
   rageChip: document.getElementById('rage-chip'),
   emberCount: document.getElementById('ember-count'),
 
+  threatRadar: document.getElementById('threat-radar'),
+  radarCanvas: document.getElementById('radar-canvas'),
+
   waveLabel: document.getElementById('wave-label'),
   foesLabel: document.getElementById('foes-label'),
+  trainingBar: document.getElementById('training-bar'),
+  dummyAtkBtn: document.getElementById('btn-dummy-attack'),
+  trainingFillBtn: document.getElementById('btn-training-fill'),
+  trainingExitBtn: document.getElementById('btn-training-exit'),
+
   comboBadge: document.getElementById('combo-badge'),
+  comboRank: document.getElementById('combo-rank'),
+  comboTitle: document.getElementById('combo-title'),
   comboCount: document.getElementById('combo-count'),
+  comboTimerFill: document.getElementById('combo-timer-fill'),
 
   bossHud: document.getElementById('boss-hud'),
   bossName: document.getElementById('boss-name'),
@@ -55,6 +70,9 @@ const dom = {
   joystickBase: document.getElementById('joystick-base'),
   joystickKnob: document.getElementById('joystick-knob'),
 
+  touchWeapon: document.getElementById('touch-weapon'),
+  touchWeaponIcon: document.getElementById('touch-weapon-icon'),
+  touchWeaponLabel: document.getElementById('touch-weapon-label'),
   touchRage: document.getElementById('touch-rage'),
   touchExecute: document.getElementById('touch-execute'),
   touchLock: document.getElementById('touch-lock'),
@@ -71,6 +89,21 @@ const dom = {
   touchLight: document.getElementById('touch-light'),
 
   startScreen: document.getElementById('start-screen'),
+  recEndless: document.getElementById('rec-endless'),
+  recBossRush: document.getElementById('rec-bossrush'),
+  recScore: document.getElementById('rec-score'),
+  recKills: document.getElementById('rec-kills'),
+  diffBtns: {
+    mortal: document.getElementById('diff-mortal'),
+    warrior: document.getElementById('diff-warrior'),
+    god: document.getElementById('diff-god')
+  },
+  modeCards: {
+    campaign: document.getElementById('mode-campaign'),
+    bossrush: document.getElementById('mode-bossrush'),
+    endless: document.getElementById('mode-endless'),
+    training: document.getElementById('mode-training')
+  },
   startBtn: document.getElementById('btn-start'),
   startTouchBtn: document.getElementById('btn-start-touch'),
 
@@ -79,8 +112,10 @@ const dom = {
   pauseMuteBtn: document.getElementById('btn-pause-mute'),
   pauseTouchBtn: document.getElementById('btn-pause-touch'),
   pauseGfxBtn: document.getElementById('btn-pause-gfx'),
+  pauseHapticsBtn: document.getElementById('btn-pause-haptics'),
   resumeBtn: document.getElementById('btn-resume'),
   pauseRestartBtn: document.getElementById('btn-pause-restart'),
+  pauseMenuBtn: document.getElementById('btn-pause-menu'),
 
   gameoverScreen: document.getElementById('gameover-screen'),
   statWave: document.getElementById('stat-wave'),
@@ -88,14 +123,19 @@ const dom = {
   statParries: document.getElementById('stat-parries'),
   statScore: document.getElementById('stat-score'),
   restartBtn: document.getElementById('btn-restart'),
+  gameoverMenuBtn: document.getElementById('btn-gameover-menu'),
 
   victoryScreen: document.getElementById('victory-screen'),
+  vicCrest: document.getElementById('vic-crest'),
+  vicHeading: document.getElementById('vic-heading'),
+  vicSubtitle: document.getElementById('vic-subtitle'),
   vicWaves: document.getElementById('vic-waves'),
   vicParries: document.getElementById('vic-parries'),
   vicTime: document.getElementById('vic-time'),
   vicScore: document.getElementById('vic-score'),
   endlessBtn: document.getElementById('btn-endless'),
   victoryRestartBtn: document.getElementById('btn-victory-restart'),
+  victoryMenuBtn: document.getElementById('btn-victory-menu'),
 
   shrineScreen: document.getElementById('shrine-screen'),
   shrineTitle: document.getElementById('shrine-title'),
@@ -111,7 +151,21 @@ const dom = {
 
 const game = new Game(dom);
 
-// Start / Restart Controls
+// Difficulty & 4 Fighting Mode Selectors
+for (const [diffKey, btn] of Object.entries(dom.diffBtns)) {
+  btn.addEventListener('click', () => game.setDifficulty(diffKey));
+}
+
+for (const [modeKey, card] of Object.entries(dom.modeCards)) {
+  card.addEventListener('click', () => game.setFightMode(modeKey));
+  card.addEventListener('dblclick', () => {
+    game.setFightMode(modeKey);
+    game.startNewRun(true);
+    game.syncSettingsUI();
+  });
+}
+
+// Start / Restart / Menu Controls
 dom.startBtn.addEventListener('click', () => {
   game.startNewRun(true);
   game.syncSettingsUI();
@@ -127,6 +181,8 @@ dom.restartBtn.addEventListener('click', () => {
   game.syncSettingsUI();
 });
 
+dom.gameoverMenuBtn.addEventListener('click', () => game.returnToMenu());
+
 dom.endlessBtn.addEventListener('click', () => {
   game.continueEndless();
   game.syncSettingsUI();
@@ -136,6 +192,13 @@ dom.victoryRestartBtn.addEventListener('click', () => {
   game.startNewRun(null);
   game.syncSettingsUI();
 });
+
+dom.victoryMenuBtn.addEventListener('click', () => game.returnToMenu());
+
+// Training Arena Toolbar
+dom.dummyAtkBtn.addEventListener('click', () => game.toggleDummyAttack());
+dom.trainingFillBtn.addEventListener('click', () => game.fillTrainingResources());
+dom.trainingExitBtn.addEventListener('click', () => game.returnToMenu());
 
 // HUD Utility Buttons
 dom.gfxBtn.addEventListener('click', () => game.toggleQuality());
@@ -160,13 +223,14 @@ dom.pauseRestartBtn.addEventListener('click', () => {
   game.startNewRun(null);
   game.syncSettingsUI();
 });
+dom.pauseMenuBtn.addEventListener('click', () => game.returnToMenu());
 dom.pauseMuteBtn.addEventListener('click', () => game.toggleMute());
 dom.pauseTouchBtn.addEventListener('click', () => game.toggleTouchUI());
 dom.pauseGfxBtn.addEventListener('click', () => game.toggleQuality());
+dom.pauseHapticsBtn.addEventListener('click', () => game.toggleHaptics());
 dom.sensitivitySlider.addEventListener('input', (e) => {
   game.controls.setSensitivity(parseFloat(e.target.value));
 });
 
 game.syncSettingsUI();
 game.startLoop();
-

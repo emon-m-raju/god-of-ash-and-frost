@@ -180,6 +180,12 @@ export class SoundEngine {
     });
   }
 
+  playShieldRaise() {
+    if (!this._ready()) return;
+    this._tone({ type: 'triangle', startFreq: 260, endFreq: 420, duration: 0.08, gain: 0.12 });
+    this._noiseBurst({ duration: 0.05, filterType: 'bandpass', startFreq: 1600, endFreq: 900, q: 1.8, gain: 0.1 });
+  }
+
   playShieldBlock() {
     if (!this._ready()) return;
     // Metallic clang on bronze/iron shield
@@ -395,6 +401,54 @@ export class SoundEngine {
     this._tone({ type: 'triangle', startFreq: 990, endFreq: 940, duration: 0.5, gain: 0.2 });
     this._tone({ type: 'sine', startFreq: 1485, endFreq: 1470, duration: 0.45, gain: 0.1, delay: 0.03 });
     this._noiseBurst({ duration: 0.1, filterType: 'highpass', startFreq: 2600, endFreq: 1200, q: 1.4, gain: 0.2 });
+  }
+
+  playWeaponSwitch(toBlades = true) {
+    if (!this._ready()) return;
+    if (toBlades) {
+      // Twin Blades chain rattle + fiery ignition whoosh
+      this._noiseBurst({ duration: 0.22, filterType: 'bandpass', startFreq: 2400, endFreq: 750, q: 1.5, gain: 0.28 });
+      this._tone({ type: 'sawtooth', startFreq: 220, endFreq: 560, duration: 0.18, gain: 0.18 });
+      this._tone({ type: 'triangle', startFreq: 1180, endFreq: 1640, duration: 0.14, gain: 0.12, delay: 0.03 });
+    } else {
+      // Frost Leviathan Axe heavy metallic draw + crystalline chime
+      this._tone({ type: 'triangle', startFreq: 180, endFreq: 95, duration: 0.16, gain: 0.28 });
+      this._tone({ type: 'sine', startFreq: 1320, endFreq: 1760, duration: 0.24, gain: 0.16, delay: 0.02 });
+      this._noiseBurst({ duration: 0.12, filterType: 'highpass', startFreq: 2800, endFreq: 1400, q: 1.8, gain: 0.18 });
+    }
+  }
+
+  playBladeSwing(step = 1, isHeavy = false) {
+    if (!this._ready()) return;
+    const pitch = 1 + step * 0.1;
+    // Fast fiery chain-whip & dual blade slice
+    this._noiseBurst({
+      duration: isHeavy ? 0.3 : 0.16,
+      filterType: 'bandpass',
+      startFreq: (isHeavy ? 1800 : 2200) * pitch,
+      endFreq: 480,
+      q: 1.6,
+      gain: isHeavy ? 0.34 : 0.24
+    });
+    this._tone({
+      type: 'sawtooth',
+      startFreq: (isHeavy ? 340 : 460) * pitch,
+      endFreq: 140,
+      duration: isHeavy ? 0.22 : 0.12,
+      gain: 0.15
+    });
+  }
+
+  playChainLaunch() {
+    if (!this._ready()) return;
+    this._noiseBurst({ duration: 0.18, filterType: 'highpass', startFreq: 3200, endFreq: 1100, q: 2.0, gain: 0.28 });
+    this._tone({ type: 'sawtooth', startFreq: 380, endFreq: 920, duration: 0.16, gain: 0.18 });
+  }
+
+  playChainPull() {
+    if (!this._ready()) return;
+    this._tone({ type: 'triangle', startFreq: 620, endFreq: 140, duration: 0.22, gain: 0.32 });
+    this._noiseBurst({ duration: 0.2, filterType: 'bandpass', startFreq: 1900, endFreq: 500, q: 1.4, gain: 0.26 });
   }
 }
 

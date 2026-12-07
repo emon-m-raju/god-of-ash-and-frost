@@ -13,25 +13,30 @@ function shortestAngleDiff(current, target) {
 }
 
 class Enemy {
-  constructor(scene, vfx, overlayEl, type, spawnPos, waveNum) {
+  constructor(scene, vfx, overlayEl, type, spawnPos, waveNum, diff = { hp: 1, dmg: 1 }) {
     this.scene = scene;
     this.vfx = vfx;
     this.overlayEl = overlayEl;
-    this.type = type; // 'raider' | 'brute' | 'acolyte'
+    this.type = type; // 'raider' | 'brute' | 'acolyte' | 'dummy'
 
     const waveScale = 1 + (waveNum - 1) * 0.12;
     this.isBrute = type === 'brute';
     this.isAcolyte = type === 'acolyte';
+    this.isTrainingDummy = type === 'dummy';
+    this.dummyAttackEnabled = false;
+    this._regenTimer = 0;
 
-    this.maxHp = Math.round((this.isBrute ? 145 : this.isAcolyte ? 56 : 68) * waveScale);
+    const baseHp = this.isTrainingDummy ? 500 : this.isBrute ? 145 : this.isAcolyte ? 56 : 68;
+    this.maxHp = Math.round(baseHp * (this.isTrainingDummy ? 1 : waveScale * (diff.hp || 1)));
     this.hp = this.maxHp;
-    this.maxStun = this.isBrute ? 85 : this.isAcolyte ? 42 : 50;
+    this.maxStun = this.isTrainingDummy ? 65 : this.isBrute ? 85 : this.isAcolyte ? 42 : 50;
     this.stun = 0;
 
-    this.moveSpeed = this.isBrute ? 2.85 : this.isAcolyte ? 3.55 : 4.15;
+    this.moveSpeed = this.isTrainingDummy ? 2.9 : this.isBrute ? 2.85 : this.isAcolyte ? 3.55 : 4.15;
     this.attackRange = this.isBrute ? 2.75 : this.isAcolyte ? 13.5 : 2.35;
-    this.attackDamage = Math.round((this.isBrute ? 22 : this.isAcolyte ? 15 : 13) * (1 + (waveNum - 1) * 0.06));
-    this.radius = this.isBrute ? 0.92 : this.isAcolyte ? 0.58 : 0.62;
+    const baseDmg = this.isTrainingDummy ? 10 : this.isBrute ? 22 : this.isAcolyte ? 15 : 13;
+    this.attackDamage = Math.round(baseDmg * (1 + (waveNum - 1) * 0.06) * (diff.dmg || 1));
+    this.radius = this.isBrute ? 0.92 : this.isTrainingDummy ? 0.72 : this.isAcolyte ? 0.58 : 0.62;
 
     this.root = new THREE.Group();
     this.root.position.copy(spawnPos);
@@ -59,7 +64,7 @@ class Enemy {
     this.hitFlashTimer = 0;
     this.deathTimer = 0;
     this.removed = false;
-    this.hasShownDamage = false;
+    this.hasShownDamage = this.isTrainingDummy;
 
     // Phase 3: lock-on / execute / rim-glow data
     this.chestY = this.isBrute ? 1.45 : 1.12;
@@ -81,13 +86,36 @@ class Enemy {
     ]);
   }
 
+  isWindingUp() {
+    return this.state === 'telegraph' || this.state === 'attack';
+  }
+
   isExecutable() {
     return this.state === 'stunned' && this.hp > 0;
   }
 
-  /** Brutal stun finisher: always lethal against regular enemies. */
+  /** Brutal stun finisher: always lethal against regular enemies, reforges Training Dummy! */
   takeFinisher(_attackerPos, audio) {
     if (!this.isAlive()) return { outcome: 'ignored', damageApplied: 0 };
+    if (this.isTrainingDummy) {
+      const dmg = 180;
+      this.hp = this.maxHp;
+      this.stun = 0;
+      this.state = 'stagger';
+      this.stateTimer = 0;
+      this.stateDuration = 0.65;
+      this.hitFlashTimer = 0.25;
+      audio?.playHit?.(true);
+      this.vfx.spawnBurst(this.root.position.clone().add(new THREE.Vector3(0, 1.3, 0)), 22, 'gold', 8);
+      this.vfx.spawnCallout(
+        this.root.position.clone().add(new THREE.Vector3(0, 2.6, 0)),
+        'EXECUTED! REFORGED',
+        'callout-crit',
+        1.1
+      );
+      this._syncHudBars();
+      return { outcome: 'hit', damageApplied: dmg };
+    }
     const dmg = this.hp;
     this.hp = 0;
     this.hasShownDamage = true;
@@ -103,20 +131,22 @@ class Enemy {
   }
 
   _buildModel() {
-    const s = this.isBrute ? 1.32 : 1.0;
+    const s = this.isBrute ? 1.32 : this.isTrainingDummy ? 1.18 : 1.0;
     this.visual.scale.setScalar(s);
 
     this.bodyMat = new THREE.MeshStandardMaterial({
-      color: this.isBrute ? 0x2b2832 : this.isAcolyte ? 0x243044 : 0x323742,
+      color: this.isTrainingDummy ? 0x5c4a32 : this.isBrute ? 0x2b2832 : this.isAcolyte ? 0x243044 : 0x323742,
       roughness: 0.6,
       metalness: 0.55
     });
     const trimMat = new THREE.MeshStandardMaterial({
-      color: this.isBrute ? 0xa36d35 : this.isAcolyte ? 0x7b253a : 0x69422e,
+      color: this.isTrainingDummy ? 0xd9a441 : this.isBrute ? 0xa36d35 : this.isAcolyte ? 0x7b253a : 0x69422e,
       roughness: 0.45,
       metalness: 0.72
     });
-    const eyeMat = new THREE.MeshBasicMaterial({ color: this.isAcolyte ? 0x76ecff : 0xff6b21 });
+    const eyeMat = new THREE.MeshBasicMaterial({
+      color: this.isTrainingDummy ? 0xffe484 : this.isAcolyte ? 0x76ecff : 0xff6b21
+    });
 
     // Torso
     this.torso = new THREE.Group();
@@ -331,6 +361,8 @@ class Enemy {
     this.hudEl.classList.toggle('stunned', this.state === 'stunned');
     if (this.state === 'stunned') {
       this.hudLabel.innerHTML = `<span class="enemy-guard-tag">STUNNED</span>`;
+    } else if (this.isTrainingDummy) {
+      this.hudLabel.textContent = this.dummyAttackEnabled ? 'DUMMY · SPARRING' : 'WARRIOR DUMMY';
     } else if (this.isBrute && this.guardActive) {
       this.hudLabel.innerHTML = `BRUTE <span class="enemy-guard-tag">SHIELD</span>`;
     } else {
@@ -438,7 +470,16 @@ class Enemy {
       isHeavy || this.state === 'stunned' ? 'callout-heavy' : 'callout-dmg'
     );
 
+    this._regenTimer = 2.2;
     if (this.hp <= 0) {
+      if (this.isTrainingDummy) {
+        this.hp = this.maxHp;
+        this.stun = 0;
+        this.vfx.spawnBurst(this.root.position.clone().add(new THREE.Vector3(0, 1.3, 0)), 18, 'gold', 7);
+        this.vfx.spawnCallout(this.root.position.clone().add(new THREE.Vector3(0, 2.5, 0)), 'DUMMY REFORGED!', 'callout-heal', 0.9);
+        this._syncHudBars();
+        return { outcome: 'hit', damageApplied: finalDmg };
+      }
       this._die(audio);
       return { outcome: 'killed', damageApplied: finalDmg };
     }
@@ -510,6 +551,16 @@ class Enemy {
 
     if (this.attackCooldown > 0) this.attackCooldown -= dt;
     if (this.hitFlashTimer > 0) this.hitFlashTimer -= dt;
+
+    // Immortal Training Dummy passive regeneration
+    if (this.isTrainingDummy && this.hp < this.maxHp) {
+      if (this._regenTimer > 0) {
+        this._regenTimer -= dt;
+      } else {
+        this.hp = Math.min(this.maxHp, this.hp + 140 * dt);
+        this._syncHudBars();
+      }
+    }
 
     if (this.isBrute && !this.guardActive && this.state !== 'stunned') {
       this.guardBreakTimer -= dt;
@@ -630,7 +681,10 @@ class Enemy {
         this.strafeTimer = 1.4 + Math.random() * 1.5;
       }
 
-      if (this.isAcolyte && distToPlayer < 7.0) {
+      if (this.isTrainingDummy && !this.dummyAttackEnabled) {
+        // Passive sparring stance: stay ready and face warrior without attacking
+        moving = false;
+      } else if (this.isAcolyte && distToPlayer < 7.0) {
         // Keep ranged distance
         moving = true;
         const dirX = toPlayerX / distToPlayer;
@@ -763,9 +817,9 @@ class Enemy {
       return;
     }
 
-    // Show bars on damaged enemies or Brutes / nearby engaged foes
+    // Show bars on damaged enemies or Brutes / Training Dummy / nearby engaged foes
     const dist = this.root.position.distanceTo(camera.position);
-    if (!this.hasShownDamage && dist > 15 && !this.isBrute) {
+    if (!this.hasShownDamage && dist > 15 && !this.isBrute && !this.isTrainingDummy) {
       this.hudEl.classList.add('hidden');
       return;
     }
@@ -798,6 +852,7 @@ export class EnemyManager {
     this.overlayEl = overlayEl;
     this.enemies = [];
     this.projectiles = [];
+    this.trainingDummy = null;
   }
 
   clearAll() {
@@ -805,12 +860,69 @@ export class EnemyManager {
       e.destroy();
     }
     this.enemies = [];
+    this.trainingDummy = null;
     for (const p of this.projectiles) {
       this.scene.remove(p.mesh);
       p.mesh.geometry.dispose();
       p.mesh.material.dispose();
     }
     this.projectiles = [];
+  }
+
+  spawnTrainingDummy(playerPos) {
+    const baseAngle = Math.atan2(playerPos.z, playerPos.x) + Math.PI;
+    const pos = new THREE.Vector3(Math.cos(baseAngle) * 5.5, 0, Math.sin(baseAngle) * 5.5);
+    const dummy = new Enemy(this.scene, this.vfx, this.overlayEl, 'dummy', pos, 1, { hp: 1, dmg: 1 });
+    this.vfx.spawnRing(pos, { color: 0xffd268, startScale: 0.4, endScale: 2.8, duration: 0.45 });
+    this.enemies.push(dummy);
+    this.trainingDummy = dummy;
+    return dummy;
+  }
+
+  setDummyAttack(enabled) {
+    if (this.trainingDummy && this.trainingDummy.isAlive()) {
+      this.trainingDummy.dummyAttackEnabled = Boolean(enabled);
+      this.trainingDummy._syncHudBars();
+    }
+  }
+
+  spawnBossByVariant(variant, waveNum, playerPos, diff = { hp: 1, dmg: 1 }) {
+    const baseAngle = Math.atan2(playerPos.z, playerPos.x) + Math.PI;
+    const pos = new THREE.Vector3(Math.cos(baseAngle) * 13.5, 0, Math.sin(baseAngle) * 13.5);
+    const boss = new BossTitan(this.scene, this.vfx, pos, waveNum, variant, diff);
+    this.vfx.spawnRing(pos, { color: 0xff5a18, startScale: 0.6, endScale: 4.8, duration: 0.65 });
+    this.vfx.spawnRing(pos, { color: 0x76ecff, startScale: 0.4, endScale: 3.8, duration: 0.55 });
+    this.vfx.spawnBurst(pos.clone().add(new THREE.Vector3(0, 1.5, 0)), 24, 'orange', 7);
+    this.enemies.push(boss);
+    return boss;
+  }
+
+  spawnEndlessWave(waveNum, playerPos, diff = { hp: 1, dmg: 1 }) {
+    // Mini-Boss every 4th wave in Endless Survival!
+    if (waveNum % 4 === 0) {
+      const variants = ['executioner', 'valkyrie', 'titan'];
+      const variant = variants[(Math.floor(waveNum / 4) - 1) % variants.length];
+      this.spawnBossByVariant(variant, waveNum, playerPos, diff);
+      // From wave 8 onward, add 2 vanguard raiders alongside the mini-boss!
+      if (waveNum >= 8) {
+        for (let i = 0; i < 2; i++) {
+          const a = (i === 0 ? -0.55 : 0.55) + Math.atan2(playerPos.z, playerPos.x) + Math.PI;
+          const p = new THREE.Vector3(Math.cos(a) * 15, 0, Math.sin(a) * 15);
+          this.enemies.push(new Enemy(this.scene, this.vfx, this.overlayEl, 'raider', p, waveNum, diff));
+        }
+      }
+      return;
+    }
+
+    const specs = [];
+    const raiderCount = Math.min(7, 2 + Math.floor(waveNum * 0.7));
+    const bruteCount = waveNum >= 2 ? Math.min(4, Math.floor(waveNum * 0.45)) : 0;
+    const acolyteCount = waveNum >= 2 ? Math.min(2, Math.floor(waveNum / 2)) : 0;
+    for (let i = 0; i < raiderCount; i++) specs.push('raider');
+    for (let i = 0; i < bruteCount; i++) specs.push('brute');
+    for (let i = 0; i < acolyteCount; i++) specs.push('acolyte');
+
+    this._spawnSpecsRing(specs, waveNum, playerPos, diff);
   }
 
   spawnProjectile(origin, dir, damage, owner) {
@@ -830,16 +942,10 @@ export class EnemyManager {
     });
   }
 
-  spawnWave(waveNum, playerPos) {
-    // Wave 3 (and every 3rd wave in Endless Mode) spawns the Mythic Boss
+  spawnWave(waveNum, playerPos, diff = { hp: 1, dmg: 1 }) {
+    // Campaign Wave 3 (and every 3rd wave if continuing after Campaign) spawns the Mythic Boss
     if (waveNum === 3 || (waveNum > 3 && waveNum % 3 === 0)) {
-      const baseAngle = Math.atan2(playerPos.z, playerPos.x) + Math.PI;
-      const pos = new THREE.Vector3(Math.cos(baseAngle) * 14.5, 0, Math.sin(baseAngle) * 14.5);
-      const boss = new BossTitan(this.scene, this.vfx, pos, waveNum);
-      this.vfx.spawnRing(pos, { color: 0xff5a18, startScale: 0.6, endScale: 4.8, duration: 0.65 });
-      this.vfx.spawnRing(pos, { color: 0x76ecff, startScale: 0.4, endScale: 3.8, duration: 0.55 });
-      this.vfx.spawnBurst(pos.clone().add(new THREE.Vector3(0, 1.5, 0)), 24, 'orange', 7);
-      this.enemies.push(boss);
+      this.spawnBossByVariant('titan', waveNum, playerPos, diff);
       return;
     }
 
@@ -857,6 +963,10 @@ export class EnemyManager {
       for (let i = 0; i < acolyteCount; i++) specs.push('acolyte');
     }
 
+    this._spawnSpecsRing(specs, waveNum, playerPos, diff);
+  }
+
+  _spawnSpecsRing(specs, waveNum, playerPos, diff) {
     const count = specs.length;
     for (let i = 0; i < count; i++) {
       // Spawn across far side of arena relative to player
@@ -867,7 +977,7 @@ export class EnemyManager {
       const radius = 14 + (i % 2) * 3.2;
       const pos = new THREE.Vector3(Math.cos(angle) * radius, 0, Math.sin(angle) * radius);
 
-      const enemy = new Enemy(this.scene, this.vfx, this.overlayEl, specs[i], pos, waveNum);
+      const enemy = new Enemy(this.scene, this.vfx, this.overlayEl, specs[i], pos, waveNum, diff);
       this.vfx.spawnRing(pos, { color: 0xff621a, startScale: 0.3, endScale: 2.5, duration: 0.45 });
       this.vfx.spawnBurst(pos.clone().add(new THREE.Vector3(0, 0.8, 0)), 10, 'orange', 5);
       this.enemies.push(enemy);
