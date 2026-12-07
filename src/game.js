@@ -185,8 +185,14 @@ export class Game {
     this._forgeReturnMode = 'menu';
     this._achToastTimer = null;
     this.radarCtx = dom.radarCanvas ? dom.radarCanvas.getContext('2d') : null;
+    this.portraitDistExtra = 0;
+    this.portraitShoulderScale = 1.0;
 
     window.addEventListener('resize', () => this._onResize());
+    window.addEventListener('orientationchange', () => {
+      this._onResize();
+      setTimeout(() => this._onResize(), 120);
+    });
     this._onResize();
     this._syncRecordsUI();
 
@@ -593,6 +599,9 @@ export class Game {
       this.dom.dummyAtkBtn.textContent = this.dummyAttackOn ? 'DUMMY ATK: ON' : 'DUMMY ATK: OFF';
       this.dom.dummyAtkBtn.classList.toggle('active', this.dummyAttackOn);
     }
+    if (this.dom.pauseDummyAtkBtn) {
+      this.dom.pauseDummyAtkBtn.textContent = this.dummyAttackOn ? 'Dummy Atk: ON' : 'Dummy Atk: OFF';
+    }
   }
 
   fillTrainingResources() {
@@ -609,10 +618,22 @@ export class Game {
 
   _onResize() {
     const w = window.innerWidth;
-    const h = window.innerHeight;
-    this.camera.aspect = w / h;
-    // Slightly widen FOV on narrow portrait phones so arena & enemies remain easy to track
-    this.baseFov = w < h ? 65 : 58;
+    const h = Math.max(1, window.innerHeight);
+    const aspect = w / h;
+    this.camera.aspect = aspect;
+
+    if (aspect < 1) {
+      // Portrait phone framing: widen FOV (66-72 deg) & pull camera slightly back so flanking foes stay visible
+      this.baseFov = THREE.MathUtils.clamp(75 - aspect * 10, 66, 72);
+      this.portraitDistExtra = THREE.MathUtils.clamp((1 - aspect) * 3.8, 1.1, 2.3);
+      this.portraitShoulderScale = 0.6;
+    } else {
+      // Landscape cinematic over-the-shoulder framing (55-58 deg)
+      this.baseFov = aspect > 1.85 ? 55 : 58;
+      this.portraitDistExtra = 0;
+      this.portraitShoulderScale = 1.0;
+    }
+
     this.camera.fov = this.baseFov;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
@@ -786,6 +807,12 @@ export class Game {
     }
     if (this.dom.pauseHapticsBtn) {
       this.dom.pauseHapticsBtn.textContent = this.hapticsEnabled ? 'Haptics: ON' : 'Haptics: OFF';
+    }
+    if (this.dom.pauseTrainingControls) {
+      this.dom.pauseTrainingControls.classList.toggle('hidden', this.fightMode !== 'training');
+    }
+    if (this.dom.pauseDummyAtkBtn) {
+      this.dom.pauseDummyAtkBtn.textContent = this.dummyAttackOn ? 'Dummy Atk: ON' : 'Dummy Atk: OFF';
     }
     if (this.dom.diffBtns) {
       for (const [k, btn] of Object.entries(this.dom.diffBtns)) {
@@ -1621,17 +1648,18 @@ export class Game {
       this.lockDistExtra += (wantExtra - this.lockDistExtra) * Math.min(1, dt * 4);
     }
 
-    const baseDist = 4.25 - this.zoomPulse * 0.72 + this.lockDistExtra * this.lockBlend - this.execBlend * 1.8;
+    const baseDist =
+      4.25 + (this.portraitDistExtra || 0) - this.zoomPulse * 0.72 + this.lockDistExtra * this.lockBlend - this.execBlend * 1.8;
     const targetFov = this.baseFov - this.zoomPulse * 6.0 - this.execBlend * 9;
     if (Math.abs(this.camera.fov - targetFov) > 0.05) {
       this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, targetFov, Math.min(1, dt * 16));
       this.camera.updateProjectionMatrix();
     }
 
-    // Right shoulder offset
+    // Right shoulder offset (centered slightly more on narrow Portrait phones)
     const rightX = cosY;
     const rightZ = -sinY;
-    const shoulderOffset = 0.84 + this.execBlend * 0.5;
+    const shoulderOffset = (0.84 + this.execBlend * 0.5) * (this.portraitShoulderScale || 1.0);
 
     const backX = sinY * cosP;
     const backZ = cosY * cosP;
@@ -1723,10 +1751,13 @@ export class Game {
       this.dom.touchDodgeFill.style.setProperty('--cd', `${dodgePct}%`);
     }
 
-    // Axe Level Badge (e.g., LEVIATHAN AXE • LV.3) + Spectral Companion Summon Cooldown
+    // Axe Level Badge (full name on desktop, ultra-compact LV.X on mobile) + Spectral Companion Summon Cooldown
     const axeDef = p.getActiveAxeDef();
     if (this.dom.axeLevelBadge) {
-      this.dom.axeLevelBadge.textContent = `${axeDef.shortName} • LV.${p.axeLevel}`;
+      const compactMobile = window.innerWidth <= 950 || window.innerHeight <= 540;
+      this.dom.axeLevelBadge.textContent = compactMobile
+        ? `LV.${p.axeLevel}`
+        : `${axeDef.shortName} • LV.${p.axeLevel}`;
     }
 
     const sumCd = this.companion.cooldown;
@@ -1840,8 +1871,11 @@ export class Game {
     this.dom.rageVignette.style.opacity = p.rageActive ? '0.88' : '0';
     this.dom.parryFlash.style.opacity = this.parryFlashTimer > 0 ? String(Math.min(1, this.parryFlashTimer * 4.2)) : '0';
 
-    // Phase 3 HUD: embers, lock button state, lock reticle, execute prompt
+    // Phase 3 HUD: embers (desktop chip + inline mobile counter), lock button state, lock reticle, execute prompt
     this.dom.emberCount.textContent = String(this.embers);
+    if (this.dom.emberCountMobile) {
+      this.dom.emberCountMobile.textContent = String(this.embers);
+    }
     this.dom.touchLock.classList.toggle('active', Boolean(this.lockTarget));
     this._updateLockReticle();
     this._updateExecutePrompt();

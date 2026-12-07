@@ -33,6 +33,7 @@ const dom = {
   summonChipText: document.getElementById('summon-chip-text'),
   rageChip: document.getElementById('rage-chip'),
   emberCount: document.getElementById('ember-count'),
+  emberCountMobile: document.getElementById('ember-count-mobile'),
 
   threatRadar: document.getElementById('threat-radar'),
   radarCanvas: document.getElementById('radar-canvas'),
@@ -126,6 +127,9 @@ const dom = {
   pauseTouchBtn: document.getElementById('btn-pause-touch'),
   pauseGfxBtn: document.getElementById('btn-pause-gfx'),
   pauseHapticsBtn: document.getElementById('btn-pause-haptics'),
+  pauseTrainingControls: document.getElementById('pause-training-controls'),
+  pauseDummyAtkBtn: document.getElementById('btn-pause-dummy-attack'),
+  pauseTrainingFillBtn: document.getElementById('btn-pause-training-fill'),
   resumeBtn: document.getElementById('btn-resume'),
   pauseRestartBtn: document.getElementById('btn-pause-restart'),
   pauseMenuBtn: document.getElementById('btn-pause-menu'),
@@ -262,6 +266,11 @@ dom.pauseMuteBtn.addEventListener('click', () => game.toggleMute());
 dom.pauseTouchBtn.addEventListener('click', () => game.toggleTouchUI());
 dom.pauseGfxBtn.addEventListener('click', () => game.toggleQuality());
 dom.pauseHapticsBtn.addEventListener('click', () => game.toggleHaptics());
+dom.pauseDummyAtkBtn.addEventListener('click', () => game.toggleDummyAttack());
+dom.pauseTrainingFillBtn.addEventListener('click', () => {
+  game.fillTrainingResources();
+  game.resume();
+});
 dom.sensitivitySlider.addEventListener('input', (e) => {
   game.controls.setSensitivity(parseFloat(e.target.value));
 });

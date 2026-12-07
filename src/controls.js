@@ -143,35 +143,18 @@ export class ControlsManager {
   }
 
   _bindOrientationCheck() {
-    const checkOrientation = () => {
+    // Both Portrait and Landscape are natively supported — keep rotate overlay permanently hidden
+    this.el.rotateOverlay?.classList.add('hidden');
+    const syncViewport = () => {
       this._syncTouchVisibility();
-      if (!this.el.rotateOverlay) return;
-      const isPortrait = window.innerHeight > window.innerWidth * 1.05;
-      const isPhoneSized = window.innerWidth <= 900 && (this.isNativeTouch || window.innerWidth <= 620);
-      if (!isPortrait) {
-        // Auto-hide in landscape
-        this.el.rotateOverlay.classList.add('hidden');
-      } else if (isPhoneSized && !this._rotateDismissed) {
-        this.el.rotateOverlay.classList.remove('hidden');
-      } else {
-        this.el.rotateOverlay.classList.add('hidden');
-      }
+      this.el.rotateOverlay?.classList.add('hidden');
     };
-
-    if (this.el.dismissRotateBtn) {
-      for (const evt of ['pointerdown', 'mousedown', 'touchstart']) {
-        this.el.dismissRotateBtn.addEventListener(evt, (e) => e.stopPropagation());
-      }
-      this.el.dismissRotateBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        this._rotateDismissed = true;
-        this.el.rotateOverlay?.classList.add('hidden');
-      });
-    }
-
-    window.addEventListener('resize', checkOrientation);
-    window.addEventListener('orientationchange', checkOrientation);
-    checkOrientation();
+    window.addEventListener('resize', syncViewport);
+    window.addEventListener('orientationchange', () => {
+      syncViewport();
+      setTimeout(syncViewport, 120);
+    });
+    syncViewport();
   }
 
   requestPointerLockIfDesktop() {

@@ -110,6 +110,8 @@
         <span id="wave-label" class="wave-title">WAVE 1</span>
         <span class="divider">•</span>
         <span id="foes-label" class="foes-count">0 FOES</span>
+        <span class="divider mobile-only-inline">•</span>
+        <span class="wave-ember-inline mobile-only-inline" title="Ember Shards">✦ <span id="ember-count-mobile">0</span></span>
       </div>
 
       <!-- Training Arena Live Controls -->
@@ -147,13 +149,13 @@
       </div>
     </div>
 
-    <!-- Top Right: Utilities -->
+    <!-- Top Right: Utilities (Mobile collapses cleanly to FORGE + PAUSE/MENU) -->
     <div class="hud-top-right">
       <button id="btn-forge-hud" class="icon-btn text-btn" title="Open Forge & Armory">⚒ FORGE</button>
-      <button id="btn-gfx" class="icon-btn text-btn" title="Graphics Quality (HIGH / FAST)">GFX: HIGH</button>
-      <button id="btn-mute" class="icon-btn" title="Toggle Sound" aria-label="Toggle Sound">🔊</button>
-      <button id="btn-touch-toggle" class="icon-btn text-btn" title="Toggle On-Screen Fight Buttons (FULL / MINIMAL)">UI: FULL</button>
-      <button id="btn-pause" class="icon-btn" title="Pause (P / Esc)" aria-label="Pause Game">⏸</button>
+      <button id="btn-gfx" class="icon-btn text-btn desktop-only-btn" title="Graphics Quality (HIGH / FAST)">GFX: HIGH</button>
+      <button id="btn-mute" class="icon-btn desktop-only-btn" title="Toggle Sound" aria-label="Toggle Sound">🔊</button>
+      <button id="btn-touch-toggle" class="icon-btn text-btn desktop-only-btn" title="Toggle On-Screen Fight Buttons (FULL / MINIMAL)">UI: FULL</button>
+      <button id="btn-pause" class="icon-btn" title="Pause / Quick Menu (P / Esc)" aria-label="Pause Game">⏸</button>
     </div>
 
     <!-- Center Wave / Tip Banner -->
@@ -367,6 +369,13 @@
         <div class="setting-row">
           <span>Mobile Vibration Haptics</span>
           <button id="btn-pause-haptics" class="secondary-btn small-btn">Haptics: ON</button>
+        </div>
+        <div id="pause-training-controls" class="setting-row hidden">
+          <span>Training Controls</span>
+          <div class="pause-train-btns">
+            <button id="btn-pause-dummy-attack" class="secondary-btn small-btn" type="button">Dummy Atk: OFF</button>
+            <button id="btn-pause-training-fill" class="secondary-btn small-btn" type="button">Fill Rage &amp; CD</button>
+          </div>
         </div>
       </div>
       <div class="modal-actions">
