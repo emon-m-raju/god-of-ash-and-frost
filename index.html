@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>God of Ash &amp; Frost — 3D Action Combat</title>
+  <title>The Last Guardian — Offline 3D Open-World Action RPG</title>
   <link rel="stylesheet" href="./styles.css" />
   <script type="importmap">
     {
@@ -47,6 +47,7 @@
   <!-- Projected 3D->2D Floating Enemy Bars & Combat Callouts -->
   <div id="world-overlay"></div>
   <div id="execute-prompt" class="execute-prompt hidden"><span class="ex-key">E</span> EXECUTE</div>
+  <button id="interact-prompt" class="interact-prompt hidden" type="button">[E] INTERACT</button>
 
   <!-- Over-the-shoulder Aim Reticle -->
   <div id="reticle" class="reticle hidden" aria-hidden="true">
@@ -149,9 +150,10 @@
       </div>
     </div>
 
-    <!-- Top Right: Utilities (Mobile collapses cleanly to FORGE + PAUSE/MENU) -->
+    <!-- Top Right: Utilities (Mobile collapses cleanly to MENU/MAP + PAUSE) -->
     <div class="hud-top-right">
-      <button id="btn-forge-hud" class="icon-btn text-btn" title="Open Forge & Armory">⚒ FORGE</button>
+      <button id="btn-rpg-menu" class="icon-btn text-btn" title="World Map, Skills, Quests & Forge (M)">📜 MAP/RPG</button>
+      <button id="btn-forge-hud" class="icon-btn text-btn desktop-only-btn" title="Open Forge & Armory">⚒ FORGE</button>
       <button id="btn-gfx" class="icon-btn text-btn desktop-only-btn" title="Graphics Quality (HIGH / FAST)">GFX: HIGH</button>
       <button id="btn-mute" class="icon-btn desktop-only-btn" title="Toggle Sound" aria-label="Toggle Sound">🔊</button>
       <button id="btn-touch-toggle" class="icon-btn text-btn desktop-only-btn" title="Toggle On-Screen Fight Buttons (FULL / MINIMAL)">UI: FULL</button>
@@ -266,10 +268,10 @@
   <!-- Start / Title Screen -->
   <div id="start-screen" class="modal-backdrop">
     <div class="modal-card start-card">
-      <div class="crest-line">FIRE TEMPLE OF THE PEAKS</div>
-      <h1 class="game-title">GOD OF ASH &amp; FROST</h1>
+      <div class="crest-line">OFFLINE 3D OPEN-WORLD ACTION RPG</div>
+      <h1 class="game-title">THE LAST GUARDIAN</h1>
       <p class="subtitle">
-        Wield the Frost Leviathan Axe and Twin Blades of Ash atop the volcanic summit.
+        Explore 5 corrupted realms, claim the 5 Divine Cores, master Sword, Axe, Twin Blades, Spirit Bow &amp; Elemental Magic, and confront The Void King.
       </p>
 
       <!-- Persistent Battle Records Badge -->
@@ -290,13 +292,18 @@
         </div>
       </div>
 
-      <!-- 4 Playable Fighting Modes -->
+      <!-- Playable Modes: Open-World Story + Bonus Arena Modes -->
       <div class="selector-block">
-        <div class="selector-label">SELECT FIGHTING MODE</div>
+        <div class="selector-label">SELECT MODE</div>
         <div class="mode-grid">
-          <button id="mode-campaign" class="mode-card active" data-mode="campaign" type="button">
+          <button id="mode-rpg" class="mode-card active" data-mode="rpg" type="button">
+            <div class="mode-icon">🌍</div>
+            <div class="mode-name">OPEN-WORLD STORY</div>
+            <div class="mode-desc">5 Regions, 5 Divine Cores, Quests, Skill Tree &amp; Void King</div>
+          </button>
+          <button id="mode-campaign" class="mode-card" data-mode="campaign" type="button">
             <div class="mode-icon">⚔️</div>
-            <div class="mode-name">CAMPAIGN</div>
+            <div class="mode-name">ARENA CAMPAIGN</div>
             <div class="mode-desc">3 Waves + Shrine Upgrades + Ignis Frost Titan</div>
           </button>
           <button id="mode-bossrush" class="mode-card" data-mode="bossrush" type="button">
@@ -312,7 +319,7 @@
           <button id="mode-training" class="mode-card" data-mode="training" type="button">
             <div class="mode-icon">🎯</div>
             <div class="mode-name">TRAINING ARENA</div>
-            <div class="mode-desc">Immortal Warrior Dummy · Practice Combos &amp; Parry</div>
+            <div class="mode-desc">Immortal Dummy · Test All Weapons &amp; 5 Magics</div>
           </button>
         </div>
       </div>
@@ -335,7 +342,8 @@
       </div>
 
       <div class="modal-actions">
-        <button id="btn-start" class="primary-btn">PLAY</button>
+        <button id="btn-continue-rpg" class="primary-btn hidden" type="button">CONTINUE JOURNEY</button>
+        <button id="btn-start" class="primary-btn">NEW JOURNEY / PLAY</button>
         <button id="btn-open-forge" class="secondary-btn forge-cta">⚒ FORGE &amp; ARMORY</button>
         <button id="btn-start-touch" class="secondary-btn">PLAY (MINIMAL UI)</button>
       </div>
@@ -509,6 +517,57 @@
       <div class="modal-actions">
         <button id="btn-forge-close" class="primary-btn">DONE · RETURN</button>
       </div>
+    </div>
+  </div>
+
+  <!-- Compact Slide-Out RPG Drawer (World Map & Fast Travel, Skill Tree, Quests, Forge) -->
+  <div id="rpg-drawer" class="modal-backdrop hidden">
+    <div class="modal-card rpg-drawer-card">
+      <div class="crest-line">GUARDIAN CODEX</div>
+      <h2>WORLD MAP &amp; PROGRESSION</h2>
+      <div id="drawer-subtitle" class="drawer-subtitle">LV.1 · 0/5 CORES</div>
+      <div class="drawer-tab-row">
+        <button id="tab-map" class="diff-btn active" type="button">🌍 WORLD MAP</button>
+        <button id="tab-skills" class="diff-btn" type="button">✨ SKILLS &amp; MAGIC</button>
+        <button id="tab-quests" class="diff-btn" type="button">📜 QUESTS</button>
+        <button id="tab-forge" class="diff-btn" type="button">⚒ FORGE</button>
+      </div>
+      <div id="rpg-drawer-body" class="rpg-drawer-body"></div>
+      <div class="modal-actions">
+        <button id="btn-drawer-close" class="primary-btn" type="button">CLOSE</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Scripted Cinematic Ending Overlay (Mask Shatter, Revelation, World Restored, Chilling Mirror Epilogue) -->
+  <div id="cutscene-overlay" class="cutscene-overlay hidden">
+    <div id="cutscene-mirror-stage" class="mirror-stage hidden">
+      <div class="mirror-frame">
+        <div class="mirror-glass">
+          <div class="mirror-face">
+            <div class="m-scar"></div>
+            <div class="m-eyes"><span class="m-eye"></span><span class="m-eye"></span></div>
+            <div class="m-mouth"></div>
+            <div class="m-beard"></div>
+          </div>
+          <div class="mirror-caption">THE REFLECTION</div>
+        </div>
+      </div>
+    </div>
+    <div class="cutscene-bar">
+      <div id="cutscene-speaker" class="cutscene-speaker"></div>
+      <div id="cutscene-text" class="cutscene-text"></div>
+      <button id="btn-cutscene-next" class="secondary-btn small-btn" type="button">CONTINUE ▶</button>
+    </div>
+  </div>
+
+  <!-- Abrupt Cut-to-Black Ending Screen -->
+  <div id="ending-black-screen" class="ending-black-screen hidden">
+    <div class="ending-title">THE END — THE LAST GUARDIAN</div>
+    <p class="ending-sub">All five Divine Cores united. The Void was erased... or was it?</p>
+    <div class="modal-actions">
+      <button id="btn-ending-freeroam" class="primary-btn" type="button">CONTINUE FREE ROAM</button>
+      <button id="btn-ending-ngplus" class="secondary-btn forge-cta" type="button">START NEW GAME+</button>
     </div>
   </div>
 

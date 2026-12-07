@@ -125,6 +125,74 @@ export const AXE_CATALOG = {
 export const AXE_ORDER = ['leviathan', 'vulcan', 'stormbreaker', 'obsidian'];
 export const AXE_LEVEL_COSTS = [0, 25, 55, 95, 150]; // Cost to reach Lv.2, Lv.3, Lv.4, Lv.5
 
+export const ELEMENTAL_MAGICS = {
+  nature: { id: 'nature', name: 'Nature Magic', short: 'NATURE', icon: '🌿', colorHex: 0x4dff88, particle: 'frost', desc: 'Healing vine aura (+28 HP) + Root-Bind AoE trap.' },
+  fire: { id: 'fire', name: 'Fire Magic', short: 'FIRE', icon: '🔥', colorHex: 0xff6218, particle: 'orange', desc: 'Blazing flame wave + heavy Burn DoT.' },
+  ice: { id: 'ice', name: 'Ice Magic', short: 'ICE', icon: '❄️', colorHex: 0x76ecff, particle: 'frost', desc: 'Explosive Frost Nova freezing nearby foes solid.' },
+  water: { id: 'water', name: 'Water Magic', short: 'WATER', icon: '🌊', colorHex: 0x38c8ff, particle: 'electric', desc: 'Crashing tidal surge knockback + cleanse (+12 HP).' },
+  shadow: { id: 'shadow', name: 'Shadow Magic', short: 'SHADOW', icon: '🌑', colorHex: 0xc25cff, particle: 'amethyst', desc: 'Void blink-strike teleport + dark burst damage.' }
+};
+
+export const MAGIC_ORDER = ['nature', 'fire', 'ice', 'water', 'shadow'];
+
+function buildGuardianSwordMesh(scale = 1) {
+  const sword = new THREE.Group();
+  sword.scale.setScalar(scale);
+  const gripMat = new THREE.MeshStandardMaterial({ color: 0x3a241a, roughness: 0.75 });
+  const goldMat = new THREE.MeshStandardMaterial({ color: 0xe6b856, roughness: 0.3, metalness: 0.88 });
+  const steelMat = new THREE.MeshStandardMaterial({ color: 0xcad6e8, roughness: 0.22, metalness: 0.9 });
+  const runeMat = new THREE.MeshBasicMaterial({ color: 0x7cf0ff });
+
+  const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.036, 0.32, 8), gripMat);
+  grip.position.y = 0.08;
+  sword.add(grip);
+
+  const pommel = new THREE.Mesh(new THREE.OctahedronGeometry(0.06, 0), goldMat);
+  pommel.position.y = -0.1;
+  sword.add(pommel);
+
+  const guard = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.38), goldMat);
+  guard.position.y = 0.26;
+  sword.add(guard);
+
+  const blade = new THREE.Mesh(new THREE.BoxGeometry(0.032, 1.05, 0.13), steelMat);
+  blade.position.y = 0.82;
+  blade.castShadow = true;
+  sword.add(blade);
+
+  const tip = new THREE.Mesh(new THREE.ConeGeometry(0.072, 0.24, 4), steelMat);
+  tip.position.y = 1.46;
+  sword.add(tip);
+
+  const fuller = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.86, 0.036), runeMat);
+  fuller.position.y = 0.78;
+  sword.add(fuller);
+
+  return sword;
+}
+
+function buildSpiritBowMesh(scale = 1) {
+  const bow = new THREE.Group();
+  bow.scale.setScalar(scale);
+  const limbMat = new THREE.MeshStandardMaterial({ color: 0xc99c4c, roughness: 0.32, metalness: 0.8 });
+  const energyMat = new THREE.MeshBasicMaterial({ color: 0x7df5ff });
+
+  const arc = new THREE.Mesh(new THREE.TorusGeometry(0.56, 0.035, 8, 20, Math.PI * 1.15), limbMat);
+  arc.rotation.y = Math.PI / 2;
+  arc.rotation.z = -Math.PI * 0.58;
+  bow.add(arc);
+
+  const string = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, 1.04, 6), energyMat);
+  string.position.set(0, 0, 0.14);
+  bow.add(string);
+
+  const runeCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.07, 0), energyMat);
+  runeCore.position.set(0, 0, -0.54);
+  bow.add(runeCore);
+
+  return bow;
+}
+
 /**
  * Builds a detailed, visually evolving 3D Mythic Axe mesh supporting all 4 Axe archetypes
  * and visual upgrades from Level 1 to Level 5 (gold filigree, wider crescent, luminous channels, orbiting rune).
@@ -390,6 +458,11 @@ export class Player {
     this.skinId = 'spartan';
     this.axeId = 'leviathan';
     this.axeLevel = 1;
+    this.arenaRadius = ARENA_RADIUS;
+    this.skillBonuses = { mastery: 0, magic: 0, vitality: 0 };
+    this.activeMagicId = null; // null = default Runic Slam, or 'nature'|'fire'|'ice'|'water'|'shadow'
+    this.arrows = [];
+    this.bowCooldown = 0;
 
     this._buildWarriorModel();
 
@@ -801,6 +874,12 @@ export class Player {
     this.bladeRight.visible = false;
     this.rightArm.add(this.bladeRight);
 
+    this.guardianSword = buildGuardianSwordMesh(1.0);
+    this.guardianSword.position.set(0, -0.52, -0.08);
+    this.guardianSword.rotation.x = -Math.PI * 0.46;
+    this.guardianSword.visible = false;
+    this.rightArm.add(this.guardianSword);
+
     // === 5. SCULPTED LEFT ARM + GUARDIAN SHIELD + LEFT BLADE ===
     this.leftArm = new THREE.Group();
     this.leftArm.position.set(-0.44, 0.25, 0);
@@ -834,6 +913,11 @@ export class Player {
     this.bladeLeft.rotation.x = -Math.PI * 0.46;
     this.bladeLeft.visible = false;
     this.leftArm.add(this.bladeLeft);
+
+    this.spiritBow = buildSpiritBowMesh(1.0);
+    this.spiritBow.position.set(-0.08, -0.42, -0.22);
+    this.spiritBow.visible = false;
+    this.leftArm.add(this.spiritBow);
 
     // Collapsible Guardian Shield on left forearm
     this.shieldGroup = new THREE.Group();
@@ -999,8 +1083,11 @@ export class Player {
     this.root.rotation.y = this.yaw;
 
     this.upgrades = { sharpen: 0, armor: 0, runic: 0 };
-    this.maxHp = 100;
-    this.hp = 100;
+    const vitBonus = (this.skillBonuses?.vitality || 0) * 20;
+    this.maxHp = 100 + vitBonus;
+    this.hp = this.maxHp;
+    this._clearArrows();
+    this.bowCooldown = 0;
     this.executeTarget = null;
     this.lungeFrom = new THREE.Vector3();
     this.lungeTo = new THREE.Vector3();
@@ -1091,12 +1178,23 @@ export class Player {
     return this.hp > 0 && this.state !== 'dead';
   }
 
+  _clearArrows() {
+    for (const a of this.arrows) {
+      this.scene.remove(a.mesh);
+    }
+    this.arrows = [];
+  }
+
   get damageMult() {
-    return 1 + 0.2 * this.upgrades.sharpen;
+    return (1 + 0.2 * this.upgrades.sharpen) * (1 + 0.12 * (this.skillBonuses?.mastery || 0));
+  }
+
+  get magicMult() {
+    return 1 + 0.18 * (this.skillBonuses?.magic || 0);
   }
 
   get rageGainMult() {
-    return 1 + 0.25 * this.upgrades.runic;
+    return (1 + 0.25 * this.upgrades.runic) * (1 + 0.12 * (this.skillBonuses?.vitality || 0));
   }
 
   applyUpgrade(kind) {
@@ -1133,13 +1231,14 @@ export class Player {
   toggleWeaponStance() {
     if (!this.isAlive() || this.isExecuting() || this.chainGrapple.active) return null;
 
-    const toBlades = this.weaponStance === 'axe';
-    this.weaponStance = toBlades ? 'blades' : 'axe';
+    const order = ['axe', 'blades', 'sword', 'bow'];
+    const idx = order.indexOf(this.weaponStance);
+    this.weaponStance = order[(idx + 1) % order.length];
     this.comboStep = 0;
     this.comboBuffered = false;
     this.heavyBuffered = false;
 
-    if (toBlades && this.axeState !== 'held') {
+    if (this.weaponStance !== 'axe' && this.axeState !== 'held') {
       this.axeState = 'held';
       this.worldAxe.visible = false;
       this.recallLine.visible = false;
@@ -1147,27 +1246,73 @@ export class Player {
     }
 
     this._syncWeaponMeshes();
-    this.audio.playWeaponSwitch(toBlades);
+    this.audio.playWeaponSwitch(this.weaponStance === 'blades');
     const axeDef = this.getActiveAxeDef();
+    const fxColor =
+      this.weaponStance === 'blades' ? 0xff7024 : this.weaponStance === 'sword' ? 0xffe28a : this.weaponStance === 'bow' ? 0x7df5ff : axeDef.colorHex;
+    const fxKind =
+      this.weaponStance === 'blades' ? 'orange' : this.weaponStance === 'sword' ? 'gold' : this.weaponStance === 'bow' ? 'electric' : axeDef.particleKind;
     const fxPos = this.root.position.clone().add(new THREE.Vector3(0, 1.25, 0));
-    this.vfx.spawnBurst(fxPos, 14, toBlades ? 'orange' : axeDef.particleKind, 6.5, 8);
-    this.vfx.spawnRing(this.root.position, {
-      color: toBlades ? 0xff7024 : axeDef.colorHex,
-      startScale: 0.4,
-      endScale: 2.6,
-      duration: 0.26,
-      yOffset: 1.0
-    });
+    this.vfx.spawnBurst(fxPos, 14, fxKind, 6.5, 8);
+    this.vfx.spawnRing(this.root.position, { color: fxColor, startScale: 0.4, endScale: 2.6, duration: 0.26, yOffset: 1.0 });
     return this.weaponStance;
   }
 
   _syncWeaponMeshes() {
+    const isAxe = this.weaponStance === 'axe';
     const isBlades = this.weaponStance === 'blades';
+    const isSword = this.weaponStance === 'sword';
+    const isBow = this.weaponStance === 'bow';
+
+    this.axeInHand.visible = isAxe && this.axeState === 'held';
     this.bladeRight.visible = isBlades;
     this.bladeLeft.visible = isBlades;
-    this.stowedAxe.visible = isBlades;
+    if (this.guardianSword) this.guardianSword.visible = isSword;
+    if (this.spiritBow) this.spiritBow.visible = isBow;
+    this.stowedAxe.visible = !isAxe;
     this.stowedBlades.visible = !isBlades;
-    this.axeInHand.visible = !isBlades && this.axeState === 'held';
+  }
+
+  fireSpiritArrow(cameraYaw, aimTargetPoint, isHeavy = false) {
+    if (!this.isAlive() || this.bowCooldown > 0) return false;
+    this.blocking = false;
+    this.yaw = cameraYaw;
+    this.bowCooldown = isHeavy ? 0.48 : 0.28;
+    this._startAttack('bow_shot', 0.22, 0.22);
+
+    const start = new THREE.Vector3(
+      this.root.position.x - Math.sin(this.yaw) * 0.65,
+      1.38,
+      this.root.position.z - Math.cos(this.yaw) * 0.65
+    );
+    const dir = _toTarget.subVectors(aimTargetPoint, start);
+    if (dir.lengthSq() < 0.1) dir.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
+    else dir.normalize();
+
+    const mesh = new THREE.Group();
+    const shaft = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.025, 0.025, 0.95, 6),
+      new THREE.MeshBasicMaterial({ color: isHeavy ? 0xffd268 : 0x7df5ff })
+    );
+    shaft.rotation.x = Math.PI / 2;
+    mesh.add(shaft);
+    mesh.position.copy(start);
+    mesh.lookAt(start.clone().add(dir));
+    this.scene.add(mesh);
+
+    this.arrows.push({
+      mesh,
+      pos: start,
+      vel: dir.clone().multiplyScalar(isHeavy ? 42 : 35),
+      dmg: Math.round((isHeavy ? 40 : 24) * this.damageMult * (this.rageActive ? 1.5 : 1)),
+      stagger: isHeavy ? 38 : 18,
+      isHeavy,
+      life: 1.4
+    });
+
+    this.audio.playAxeThrow();
+    this.vfx.spawnBurst(start, isHeavy ? 10 : 5, isHeavy ? 'gold' : 'electric', 4.5, 4);
+    return true;
   }
 
   triggerRunicSlam(cameraYaw) {
@@ -1235,9 +1380,14 @@ export class Player {
     return true;
   }
 
-  triggerLightAttack(cameraYaw) {
+  triggerLightAttack(cameraYaw, aimTargetPoint = null) {
     if (!this.isAlive()) return;
     if (this.state === 'dodge' || this.chainGrapple.active) return;
+
+    if (this.weaponStance === 'bow' && aimTargetPoint) {
+      this.fireSpiritArrow(cameraYaw, aimTargetPoint, false);
+      return;
+    }
 
     if (this.state === 'attack') {
       const chainable =
@@ -1245,7 +1395,10 @@ export class Player {
         this.attackKind === 'light2' ||
         this.attackKind === 'blade1' ||
         this.attackKind === 'blade2' ||
-        this.attackKind === 'blade3';
+        this.attackKind === 'blade3' ||
+        this.attackKind === 'sword1' ||
+        this.attackKind === 'sword2' ||
+        this.attackKind === 'sword3';
       if (chainable && this.stateTimer > this.stateDuration * 0.32) {
         this.comboBuffered = true;
       }
@@ -1256,6 +1409,16 @@ export class Player {
     this.yaw = cameraYaw;
     this.comboBuffered = false;
     const speedMul = this.rageActive ? 0.78 : 1.0;
+
+    if (this.weaponStance === 'sword') {
+      const nextStep = this.comboResetTimer > 0 ? (this.comboStep % 4) + 1 : 1;
+      this.comboStep = nextStep;
+      const durs = [0.23, 0.24, 0.26, 0.36];
+      const hits = [0.08, 0.08, 0.09, 0.13];
+      this._startAttack(`sword${nextStep}`, durs[nextStep - 1] * speedMul, hits[nextStep - 1] * speedMul);
+      this.audio.playSwing(nextStep, false);
+      return;
+    }
 
     if (this.weaponStance === 'blades') {
       const nextStep = this.comboResetTimer > 0 ? (this.comboStep % 4) + 1 : 1;
@@ -1292,15 +1455,21 @@ export class Player {
     this.audio.playSwing(nextStep, false);
   }
 
-  triggerHeavyAttack(cameraYaw) {
+  triggerHeavyAttack(cameraYaw, aimTargetPoint = null) {
     if (!this.isAlive()) return;
     if (this.state === 'dodge' || this.chainGrapple.active) return;
+
+    if (this.weaponStance === 'bow' && aimTargetPoint) {
+      this.fireSpiritArrow(cameraYaw, aimTargetPoint, true);
+      return;
+    }
 
     if (this.state === 'attack') {
       if (
         this.stateTimer > this.stateDuration * 0.45 &&
         this.attackKind !== 'heavy' &&
-        this.attackKind !== 'blade_heavy'
+        this.attackKind !== 'blade_heavy' &&
+        this.attackKind !== 'sword_heavy'
       ) {
         this.heavyBuffered = true;
       }
@@ -1311,6 +1480,12 @@ export class Player {
     this.yaw = cameraYaw;
     this.comboStep = 0;
     const speedMul = this.rageActive ? 0.78 : 1.0;
+
+    if (this.weaponStance === 'sword') {
+      this._startAttack('sword_heavy', 0.46 * speedMul, 0.17 * speedMul);
+      this.audio.playSwing(3, true);
+      return;
+    }
 
     if (this.weaponStance === 'blades') {
       this._startAttack('blade_heavy', 0.52 * speedMul, 0.20 * speedMul);
@@ -1363,6 +1538,14 @@ export class Player {
 
     if (this.weaponStance === 'blades') {
       return this._triggerChainGrapple(cameraYaw, aimTargetPoint, enemies);
+    }
+    if (this.weaponStance === 'bow') {
+      this.fireSpiritArrow(cameraYaw, aimTargetPoint, true);
+      return 'bow_shot';
+    }
+    if (this.weaponStance === 'sword') {
+      this.triggerHeavyAttack(cameraYaw, aimTargetPoint);
+      return 'sword_thrust';
     }
 
     if (this.axeState === 'held') {
@@ -1585,6 +1768,7 @@ export class Player {
     }
 
     if (this.dodgeCooldown > 0) this.dodgeCooldown = Math.max(0, this.dodgeCooldown - dt);
+    if (this.bowCooldown > 0) this.bowCooldown = Math.max(0, this.bowCooldown - dt);
     if (this.runicCooldown > 0) this.runicCooldown = Math.max(0, this.runicCooldown - dt);
     if (this.invulnTimer > 0) this.invulnTimer = Math.max(0, this.invulnTimer - dt);
     if (this.comboResetTimer > 0) this.comboResetTimer = Math.max(0, this.comboResetTimer - dt);
@@ -1693,9 +1877,10 @@ export class Player {
       }
     }
 
+    const boundR = this.arenaRadius || ARENA_RADIUS;
     const r = Math.hypot(this.root.position.x, this.root.position.z);
-    if (r > ARENA_RADIUS) {
-      const clampScale = ARENA_RADIUS / r;
+    if (r > boundR) {
+      const clampScale = boundR / r;
       this.root.position.x *= clampScale;
       this.root.position.z *= clampScale;
     }
@@ -1703,10 +1888,41 @@ export class Player {
 
     events.axeCaught = this._updateWorldAxe(dt, enemies, callbacks);
     events.chainHooked = this._updateChainGrapple(dt, callbacks);
+    this._updateArrows(dt, enemies, callbacks);
     this._updateRunicWave(dt, enemies, callbacks);
     this._animateCharacter(dt);
 
     return events;
+  }
+
+  _updateArrows(dt, enemies, callbacks) {
+    for (let i = this.arrows.length - 1; i >= 0; i--) {
+      const a = this.arrows[i];
+      a.life -= dt;
+      a.pos.addScaledVector(a.vel, dt);
+      a.mesh.position.copy(a.pos);
+      let hit = a.life <= 0;
+
+      if (!hit) {
+        for (const e of enemies) {
+          if (!e.isAlive()) continue;
+          const dx = e.position.x - a.pos.x;
+          const dz = e.position.z - a.pos.z;
+          const hitR = e.isBoss ? 1.8 : (e.radius || 0.7) + 0.45;
+          if (dx * dx + dz * dz < hitR * hitR) {
+            callbacks?.onArrowHitEnemy?.(e, a);
+            this.vfx.spawnBurst(a.pos, a.isHeavy ? 14 : 8, a.isHeavy ? 'gold' : 'electric', 6);
+            hit = true;
+            break;
+          }
+        }
+      }
+
+      if (hit) {
+        this.scene.remove(a.mesh);
+        this.arrows.splice(i, 1);
+      }
+    }
   }
 
   _updateChainGrapple(dt, callbacks) {
@@ -1821,6 +2037,28 @@ export class Player {
     const rageStagger = this.rageActive ? 1.5 : 1.0;
     const fwdX = -Math.sin(this.yaw);
     const fwdZ = -Math.cos(this.yaw);
+
+    if (this.attackKind === 'sword1' || this.attackKind === 'sword2' || this.attackKind === 'sword3' || this.attackKind === 'sword4') {
+      const step = parseInt(this.attackKind.slice(5), 10) || 1;
+      this.vfx.spawnSlashArc(this.root.position, this.yaw, step % 2 === 0 ? -0.22 : 0.22, step === 4 ? 0xffe28a : 0x8ef4ff, 1.2 + step * 0.08, step % 2 === 0);
+      return {
+        kind: this.attackKind,
+        weapon: 'sword',
+        dmg: Math.round((15 + step * 4) * rageDmg),
+        stagger: Math.round((14 + step * 4) * rageStagger),
+        range: 3.35,
+        arcDot: -0.1,
+        heavy: step === 4,
+        hitStop: step === 4 ? 0.036 : 0.016,
+        fwdX,
+        fwdZ
+      };
+    }
+    if (this.attackKind === 'sword_heavy') {
+      this.vfx.spawnSlashArc(this.root.position, this.yaw, 0.08, 0xffe28a, 1.55, false);
+      this.vfx.spawnRing(this.root.position.clone().add(new THREE.Vector3(fwdX * 1.8, 0, fwdZ * 1.8)), { color: 0xffe28a, startScale: 0.4, endScale: 3.4, duration: 0.3 });
+      return { kind: 'sword_heavy', weapon: 'sword', dmg: Math.round(44 * rageDmg), stagger: Math.round(48 * rageStagger), range: 4.0, arcDot: 0.05, heavy: true, hitStop: 0.048, fwdX, fwdZ };
+    }
 
     if (this.attackKind === 'blade1') {
       this.vfx.spawnSlashArc(this.root.position, this.yaw, 0.18, 0xff6b1f, 1.35, false);
@@ -2160,12 +2398,12 @@ export class Player {
       rArmX = -0.3;
     } else if (this.state === 'attack') {
       const p = Math.min(1, this.stateTimer / this.stateDuration);
-      if (this.attackKind === 'light1' || this.attackKind === 'blade1') {
+      if (this.attackKind === 'light1' || this.attackKind === 'blade1' || this.attackKind === 'sword1' || this.attackKind === 'sword3') {
         torsoRotY = THREE.MathUtils.lerp(-0.65, 0.75, p);
         rArmX = THREE.MathUtils.lerp(1.5, -0.45, p);
         rArmZ = THREE.MathUtils.lerp(0.95, -0.85, p);
         if (this.attackKind === 'blade1') lArmX = -0.35;
-      } else if (this.attackKind === 'light2' || this.attackKind === 'blade2') {
+      } else if (this.attackKind === 'light2' || this.attackKind === 'blade2' || this.attackKind === 'sword2' || this.attackKind === 'sword4') {
         torsoRotY = THREE.MathUtils.lerp(0.8, -0.8, p);
         if (this.attackKind === 'blade2') {
           lArmX = THREE.MathUtils.lerp(1.55, -0.4, p);
@@ -2175,6 +2413,15 @@ export class Player {
           rArmX = THREE.MathUtils.lerp(0.7, 1.25, Math.sin(p * Math.PI));
           rArmZ = THREE.MathUtils.lerp(-1.0, 1.0, p);
         }
+      } else if (this.attackKind === 'sword_heavy') {
+        torsoRotX = -0.25;
+        rArmX = 1.65;
+        rArmZ = 0;
+      } else if (this.attackKind === 'bow_shot') {
+        torsoRotY = 0.52;
+        lArmX = 1.5;
+        rArmX = 1.25;
+        rArmZ = -0.4;
       } else if (this.attackKind === 'blade3') {
         torsoRotY = THREE.MathUtils.lerp(-0.9, 0.9, p);
         rArmX = THREE.MathUtils.lerp(1.4, -0.3, p);

@@ -13,6 +13,7 @@ const dom = {
   dismissRotateBtn: document.getElementById('btn-dismiss-rotate'),
   worldOverlay: document.getElementById('world-overlay'),
   executePrompt: document.getElementById('execute-prompt'),
+  interactPrompt: document.getElementById('interact-prompt'),
   reticle: document.getElementById('reticle'),
   hud: document.getElementById('hud'),
 
@@ -58,6 +59,7 @@ const dom = {
   bossHpFill: document.getElementById('boss-hp-fill'),
   bossStunFill: document.getElementById('boss-stun-fill'),
 
+  rpgMenuBtn: document.getElementById('btn-rpg-menu'),
   forgeHudBtn: document.getElementById('btn-forge-hud'),
   gfxBtn: document.getElementById('btn-gfx'),
   muteBtn: document.getElementById('btn-mute'),
@@ -112,11 +114,13 @@ const dom = {
     god: document.getElementById('diff-god')
   },
   modeCards: {
+    rpg: document.getElementById('mode-rpg'),
     campaign: document.getElementById('mode-campaign'),
     bossrush: document.getElementById('mode-bossrush'),
     endless: document.getElementById('mode-endless'),
     training: document.getElementById('mode-training')
   },
+  continueBtn: document.getElementById('btn-continue-rpg'),
   startBtn: document.getElementById('btn-start'),
   openForgeBtn: document.getElementById('btn-open-forge'),
   startTouchBtn: document.getElementById('btn-start-touch'),
@@ -177,7 +181,28 @@ const dom = {
   forgeSkinGrid: document.getElementById('forge-skin-grid'),
   forgeAchCount: document.getElementById('forge-ach-count'),
   forgeAchGrid: document.getElementById('forge-achievements-grid'),
-  forgeCloseBtn: document.getElementById('btn-forge-close')
+  forgeCloseBtn: document.getElementById('btn-forge-close'),
+
+  rpgDrawer: document.getElementById('rpg-drawer'),
+  drawerSubtitle: document.getElementById('drawer-subtitle'),
+  drawerTabs: {
+    map: document.getElementById('tab-map'),
+    skills: document.getElementById('tab-skills'),
+    quests: document.getElementById('tab-quests'),
+    forge: document.getElementById('tab-forge')
+  },
+  rpgDrawerBody: document.getElementById('rpg-drawer-body'),
+  drawerCloseBtn: document.getElementById('btn-drawer-close'),
+
+  cutsceneOverlay: document.getElementById('cutscene-overlay'),
+  cutsceneMirrorStage: document.getElementById('cutscene-mirror-stage'),
+  cutsceneSpeaker: document.getElementById('cutscene-speaker'),
+  cutsceneText: document.getElementById('cutscene-text'),
+  cutsceneNextBtn: document.getElementById('btn-cutscene-next'),
+
+  endingBlackScreen: document.getElementById('ending-black-screen'),
+  endingFreeRoamBtn: document.getElementById('btn-ending-freeroam'),
+  endingNgPlusBtn: document.getElementById('btn-ending-ngplus')
 };
 
 const game = new Game(dom);
@@ -196,10 +221,47 @@ for (const [modeKey, card] of Object.entries(dom.modeCards)) {
   });
 }
 
-// Start / Restart / Menu Controls
-dom.startBtn.addEventListener('click', () => {
-  game.startNewRun(true);
+// Start / Continue / Restart / Menu Controls
+dom.continueBtn.addEventListener('click', () => {
+  game.startOpenWorld(true);
   game.syncSettingsUI();
+});
+
+dom.startBtn.addEventListener('click', () => {
+  if (game.fightMode === 'rpg') {
+    game.startOpenWorld(false);
+  } else {
+    game.startNewRun(true);
+  }
+  game.syncSettingsUI();
+});
+
+// HUD Interact Prompt & Compact RPG Slide-Out Drawer
+dom.interactPrompt.addEventListener('click', (e) => {
+  e.stopPropagation();
+  game._tryInteract();
+});
+dom.rpgMenuBtn.addEventListener('click', () => game.openRpgDrawer('map'));
+dom.drawerCloseBtn.addEventListener('click', () => game.closeRpgDrawer());
+dom.drawerTabs.map.addEventListener('click', () => game.openRpgDrawer('map'));
+dom.drawerTabs.skills.addEventListener('click', () => game.openRpgDrawer('skills'));
+dom.drawerTabs.quests.addEventListener('click', () => game.openRpgDrawer('quests'));
+dom.drawerTabs.forge.addEventListener('click', () => {
+  game.closeRpgDrawer();
+  game.openForge();
+});
+
+// Ending Cutscene & Black Screen Actions
+dom.cutsceneNextBtn.addEventListener('click', () => game.advanceCutscene());
+dom.endingFreeRoamBtn.addEventListener('click', () => game.continueFreeRoam());
+dom.endingNgPlusBtn.addEventListener('click', () => game.startNewGamePlus());
+
+window.addEventListener('keydown', (e) => {
+  if (e.code === 'KeyM' && game.mode === 'playing') {
+    game.openRpgDrawer('map');
+  } else if (e.code === 'KeyM' && game.mode === 'drawer') {
+    game.closeRpgDrawer();
+  }
 });
 
 dom.startTouchBtn.addEventListener('click', () => {

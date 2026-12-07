@@ -34,6 +34,7 @@ export class ControlsManager {
       axe: false,
       weapon: false,
       nextAxe: false,
+      nextMagic: false,
       summon: false,
       runic: false,
       lock: false,
@@ -176,6 +177,8 @@ export class ControlsManager {
       this.el.muteBtn,
       this.el.touchToggleBtn,
       this.el.forgeHudBtn,
+      this.el.rpgMenuBtn,
+      this.el.interactPrompt,
       this.el.pauseBtn,
       this.el.legendToggleBtn,
       this.el.weaponChip,
@@ -220,6 +223,8 @@ export class ControlsManager {
         this.queuedActions.nextAxe = true;
       } else if (e.code === 'Digit4' || e.code === 'Numpad4' || e.code === 'KeyZ') {
         this.queuedActions.summon = true;
+      } else if (e.code === 'Digit5' || e.code === 'Numpad5' || e.code === 'KeyB') {
+        this.queuedActions.nextMagic = true;
       } else if (e.code === 'Digit1' || e.code === 'Numpad1') {
         this.queuedActions.runic = true;
       } else if (e.code === 'Space') {
@@ -650,6 +655,7 @@ export class ControlsManager {
       axe: this.queuedActions.axe,
       weapon: this.queuedActions.weapon,
       nextAxe: this.queuedActions.nextAxe,
+      nextMagic: this.queuedActions.nextMagic,
       summon: this.queuedActions.summon,
       runic: this.queuedActions.runic,
       lock: this.queuedActions.lock,
@@ -666,6 +672,7 @@ export class ControlsManager {
     this.queuedActions.axe = false;
     this.queuedActions.weapon = false;
     this.queuedActions.nextAxe = false;
+    this.queuedActions.nextMagic = false;
     this.queuedActions.summon = false;
     this.queuedActions.runic = false;
     this.queuedActions.lock = false;

@@ -1,12 +1,16 @@
 import * as THREE from 'three';
-import { buildEnvironment } from './environment.js';
+import { buildEnvironment, ARENA_RADIUS } from './environment.js';
 import { VFXManager } from './vfx.js';
-import { Player, HERO_SKINS, AXE_CATALOG, AXE_ORDER, AXE_LEVEL_COSTS } from './player.js';
+import { Player, HERO_SKINS, AXE_CATALOG, AXE_ORDER, AXE_LEVEL_COSTS, ELEMENTAL_MAGICS, MAGIC_ORDER } from './player.js';
 import { EnemyManager } from './enemies.js';
 import { SoundEngine } from './audio.js';
 import { ControlsManager } from './controls.js';
 import { PickupManager } from './pickups.js';
 import { SpectralCompanion } from './companion.js';
+import { OpenWorldManager, REGIONS, REGION_ORDER, OPEN_WORLD_RADIUS } from './world.js';
+import { ENDING_SCENES } from './voidking.js';
+
+const RPG_SAVE_KEY = 'the-last-guardian-save-v1';
 
 const ACHIEVEMENTS = [
   { id: 'first_titan', icon: '👑', title: 'First Titan Slain', desc: 'Defeat the Ignis Frost Titan' },
@@ -73,12 +77,17 @@ export class Game {
     this.dom = dom;
     this.audio = new SoundEngine();
 
-    // Persistent records & preferences
+    // Persistent records & Open-World RPG save
     this.records = this._loadRecords();
+    this.rpgSave = this._loadRpgSave();
     this.difficulty = DIFFICULTIES[this.records.difficulty] ? this.records.difficulty : 'warrior';
-    this.fightMode = 'campaign'; // 'campaign' | 'bossrush' | 'endless' | 'training'
+    this.fightMode = 'rpg'; // 'rpg' | 'campaign' | 'bossrush' | 'endless' | 'training'
     this.hapticsEnabled = this.records.haptics !== false;
     this.dummyAttackOn = false;
+    this.drawerTab = 'map';
+    this._drawerReturnMode = 'playing';
+    this._nearbyInteractable = null;
+    this.cutsceneState = { active: false, index: 0, timer: 0, voidKing: null };
 
     // Renderer configured for crisp high-FPS across integrated laptops & mobile browsers
     const isMobileLike = window.innerWidth <= 900 || ('ontouchstart' in window && navigator.maxTouchPoints > 0);
@@ -116,10 +125,13 @@ export class Game {
     );
 
     this.env = buildEnvironment(this.scene);
+    this.world = new OpenWorldManager(this.scene);
     this.vfx = new VFXManager(this.scene, dom.worldOverlay);
     this.player = new Player(this.scene, this.vfx, this.audio);
     this.player.setSkin(this.records.equippedSkin || 'spartan');
     this.player.setAxeLoadout(this.records.equippedAxe || 'leviathan', this.records.axeLevel || 1);
+    this.player.skillBonuses = { ...this.rpgSave.skills };
+    this.player.activeMagicId = this.rpgSave.activeMagic || null;
 
     this.companion = new SpectralCompanion(this.scene, this.vfx, this.audio);
     this.enemies = new EnemyManager(this.scene, this.vfx, dom.worldOverlay);
@@ -195,9 +207,578 @@ export class Game {
     });
     this._onResize();
     this._syncRecordsUI();
+    this._syncContinueButton();
 
     // Position camera nicely on title backdrop
     this._updateCamera(0.016, true);
+  }
+
+  _loadRpgSave() {
+    const def = {
+      hasStarted: false,
+      regionId: 'forest',
+      level: 1,
+      xp: 0,
+      skillPoints: 0,
+      skills: { mastery: 0, magic: 0, vitality: 0 },
+      ore: 0,
+      essence: 0,
+      cores: { nature: false, fire: false, ice: false, water: false, shadow: false },
+      quests: {},
+      openedChests: {},
+      worldRestored: false,
+      ngPlus: 0,
+      activeMagic: null
+    };
+    try {
+      const raw = window.localStorage.getItem(RPG_SAVE_KEY);
+      if (!raw) return def;
+      const p = JSON.parse(raw);
+      return {
+        ...def,
+        ...p,
+        skills: { ...def.skills, ...(p.skills || {}) },
+        cores: { ...def.cores, ...(p.cores || {}) },
+        quests: p.quests && typeof p.quests === 'object' ? p.quests : {},
+        openedChests: p.openedChests && typeof p.openedChests === 'object' ? p.openedChests : {}
+      };
+    } catch {
+      return def;
+    }
+  }
+
+  _saveRpgSave() {
+    try {
+      window.localStorage.setItem(RPG_SAVE_KEY, JSON.stringify(this.rpgSave));
+    } catch {
+      // ignore storage errors
+    }
+    this._syncContinueButton();
+  }
+
+  _getCollectedCoreCount() {
+    return Object.values(this.rpgSave.cores || {}).filter(Boolean).length;
+  }
+
+  _syncContinueButton() {
+    if (this.dom.continueBtn) {
+      this.dom.continueBtn.classList.toggle('hidden', !this.rpgSave.hasStarted);
+      const cores = this._getCollectedCoreCount();
+      const reg = REGIONS[this.rpgSave.regionId]?.name || 'Whispering Forest';
+      this.dom.continueBtn.textContent = `CONTINUE JOURNEY (LV.${this.rpgSave.level} · ${cores}/5 CORES · ${reg.toUpperCase()})`;
+    }
+  }
+
+  getUnlockedMagics() {
+    if (this.fightMode === 'training' || this.fightMode === 'endless') {
+      return [...MAGIC_ORDER];
+    }
+    return MAGIC_ORDER.filter((m) => Boolean(this.rpgSave.cores?.[m]));
+  }
+
+  gainXp(amount) {
+    if (this.fightMode === 'training') return;
+    this.rpgSave.xp = (this.rpgSave.xp || 0) + amount;
+    let needed = 100 + (this.rpgSave.level - 1) * 65;
+    let leveled = false;
+    while (this.rpgSave.xp >= needed) {
+      this.rpgSave.xp -= needed;
+      this.rpgSave.level++;
+      this.rpgSave.skillPoints++;
+      needed = 100 + (this.rpgSave.level - 1) * 65;
+      leveled = true;
+    }
+    if (leveled) {
+      this.player.hp = this.player.maxHp;
+      this.audio.playAchievement();
+      this.vfx.spawnRing(this.player.position, { color: 0xffe066, startScale: 0.5, endScale: 5.2, duration: 0.5 });
+      this.vfx.spawnCallout(
+        this.player.position.clone().add(new THREE.Vector3(0, 2.7, 0)),
+        `LEVEL UP! LV.${this.rpgSave.level} (+1 SKILL PT)`,
+        'callout-crit',
+        1.3
+      );
+    }
+    this._saveRpgSave();
+  }
+
+  buySkill(branch) {
+    if (!['mastery', 'magic', 'vitality'].includes(branch)) return false;
+    if ((this.rpgSave.skillPoints || 0) <= 0) return false;
+    if ((this.rpgSave.skills[branch] || 0) >= 5) return false;
+    this.rpgSave.skillPoints--;
+    this.rpgSave.skills[branch]++;
+    this.player.skillBonuses = { ...this.rpgSave.skills };
+    if (branch === 'vitality') {
+      this.player.maxHp += 20;
+      this.player.hp = Math.min(this.player.maxHp, this.player.hp + 20);
+    }
+    if (branch === 'magic') {
+      this.player.runicMaxCooldown = 10.0 * Math.pow(0.8, this.player.upgrades.runic) * Math.pow(0.9, this.rpgSave.skills.magic);
+    }
+    this.audio.playUpgrade();
+    this._saveRpgSave();
+    this._renderRpgDrawer();
+    this._syncHud();
+    return true;
+  }
+
+  selectElementalMagic(magicId) {
+    const unlocked = this.getUnlockedMagics();
+    if (magicId && !unlocked.includes(magicId)) return false;
+    this.rpgSave.activeMagic = magicId;
+    this.player.activeMagicId = magicId;
+    this._saveRpgSave();
+    this._renderRpgDrawer();
+    this._syncHud();
+    return true;
+  }
+
+  _cycleElementalMagic() {
+    const unlocked = this.getUnlockedMagics();
+    if (!unlocked.length) {
+      this.vfx.spawnCallout(this.player.position.clone().add(new THREE.Vector3(0, 2.4, 0)), 'CLAIM DIVINE CORES FOR MAGIC!', 'callout-blocked', 1.0);
+      return;
+    }
+    const idx = unlocked.indexOf(this.player.activeMagicId);
+    const next = unlocked[(idx + 1) % unlocked.length];
+    this.selectElementalMagic(next);
+    const def = ELEMENTAL_MAGICS[next];
+    this.vfx.spawnCallout(this.player.position.clone().add(new THREE.Vector3(0, 2.4, 0)), `${def.icon} ${def.name.toUpperCase()}`, 'callout-interrupt', 0.9);
+  }
+
+  _castElementalMagic(cameraYaw) {
+    const p = this.player;
+    const mId = p.activeMagicId;
+    if (!mId || !ELEMENTAL_MAGICS[mId] || !this.getUnlockedMagics().includes(mId)) {
+      return p.triggerRunicSlam(cameraYaw);
+    }
+    if (!p.isAlive() || p.state === 'dodge' || p.runicCooldown > 0 || p.isExecuting()) return false;
+
+    const def = ELEMENTAL_MAGICS[mId];
+    p.runicCooldown = p.runicMaxCooldown * Math.pow(0.9, this.rpgSave.skills.magic || 0);
+    p.invulnTimer = Math.max(p.invulnTimer, 0.32);
+    const mDmg = Math.round(52 * p.magicMult * (p.rageActive ? 1.4 : 1));
+
+    this.audio.playRunicSlam();
+    this.vfx.spawnRing(p.position, { color: def.colorHex, startScale: 0.6, endScale: 6.8, duration: 0.48 });
+    this.vfx.spawnBurst(p.position.clone().add(new THREE.Vector3(0, 1.2, 0)), 24, def.particle, 9.5);
+    this.vfx.spawnCallout(p.position.clone().add(new THREE.Vector3(0, 2.5, 0)), `${def.icon} ${def.name.toUpperCase()}!`, 'callout-crit', 0.95);
+    this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.45);
+    this.vibrate([24]);
+
+    if (mId === 'nature') {
+      // Healing Vine Aura (+28 HP) + Root-Bind AoE
+      p.hp = Math.min(p.maxHp, p.hp + Math.round(28 * p.magicMult));
+      this.audio.playHealOrb();
+      for (const e of this.enemies.enemies) {
+        if (!e.isAlive() || e.position.distanceTo(p.position) > 7.5) continue;
+        e.applyChill?.(4.5);
+        const res = e.takeHit({ attackerPos: p.position, damage: Math.round(mDmg * 0.75), stagger: 42, breaksGuard: true, knockback: 0.5, isHeavy: true, isRunic: true, audio: this.audio });
+        if (res.outcome === 'killed') this._onEnemyKilled(e);
+      }
+    } else if (mId === 'fire') {
+      // Blazing Flame Wave + Heavy Burn DoT
+      for (const e of this.enemies.enemies) {
+        if (!e.isAlive() || e.position.distanceTo(p.position) > 9.5) continue;
+        e.applyBurn?.(4.5, Math.round(16 * p.magicMult));
+        const res = e.takeHit({ attackerPos: p.position, damage: Math.round(mDmg * 1.15), stagger: 38, breaksGuard: true, knockback: 3.5, isHeavy: true, isRunic: true, audio: this.audio });
+        if (res.outcome === 'killed') this._onEnemyKilled(e);
+      }
+    } else if (mId === 'ice') {
+      // Frost Nova Blast freezing enemies solid!
+      for (const e of this.enemies.enemies) {
+        if (!e.isAlive() || e.position.distanceTo(p.position) > 8.5) continue;
+        e.applyChill?.(5.8);
+        const res = e.takeHit({ attackerPos: p.position, damage: mDmg, stagger: 54, breaksGuard: true, knockback: 2.2, isHeavy: true, isRunic: true, audio: this.audio });
+        if (res.outcome === 'killed') this._onEnemyKilled(e);
+      }
+    } else if (mId === 'water') {
+      // Tidal Surge Knockback + Cleanse + Heal
+      p.hp = Math.min(p.maxHp, p.hp + 12);
+      for (const e of this.enemies.enemies) {
+        if (!e.isAlive() || e.position.distanceTo(p.position) > 10.0) continue;
+        const res = e.takeHit({ attackerPos: p.position, damage: Math.round(mDmg * 0.9), stagger: 48, breaksGuard: true, knockback: 9.0, isHeavy: true, isRunic: true, audio: this.audio });
+        if (res.outcome === 'killed') this._onEnemyKilled(e);
+      }
+    } else if (mId === 'shadow') {
+      // Void Blink-Strike behind nearest enemy + dark burst!
+      const nearest = this._findNearestEnemy(18);
+      if (nearest) {
+        const dx = nearest.position.x - p.position.x;
+        const dz = nearest.position.z - p.position.z;
+        const dist = Math.hypot(dx, dz) || 1;
+        p.position.set(nearest.position.x - (dx / dist) * 1.9, 0, nearest.position.z - (dz / dist) * 1.9);
+        p.yaw = Math.atan2(-dx, -dz);
+        this.vfx.spawnBurst(nearest.position.clone().add(new THREE.Vector3(0, 1.3, 0)), 24, 'amethyst', 9);
+        const res = nearest.takeHit({ attackerPos: p.position, damage: Math.round(mDmg * 1.45), stagger: 62, breaksGuard: true, knockback: 1.5, isHeavy: true, isRunic: true, audio: this.audio });
+        if (res.outcome === 'killed') this._onEnemyKilled(nearest);
+      }
+    }
+    return true;
+  }
+
+  startOpenWorld(isContinue = false) {
+    this.fightMode = 'rpg';
+    if (!isContinue) {
+      this.rpgSave = {
+        hasStarted: true,
+        regionId: 'forest',
+        level: 1,
+        xp: 0,
+        skillPoints: 0,
+        skills: { mastery: 0, magic: 0, vitality: 0 },
+        ore: 0,
+        essence: 0,
+        cores: { nature: false, fire: false, ice: false, water: false, shadow: false },
+        quests: {},
+        openedChests: {},
+        worldRestored: false,
+        ngPlus: 0,
+        activeMagic: null
+      };
+    } else {
+      this.rpgSave.hasStarted = true;
+    }
+    this._saveRpgSave();
+    this.startNewRun(null);
+  }
+
+  startNewGamePlus() {
+    this.rpgSave.ngPlus = (this.rpgSave.ngPlus || 0) + 1;
+    this.rpgSave.regionId = 'forest';
+    this.rpgSave.cores = { nature: false, fire: false, ice: false, water: false, shadow: false };
+    this.rpgSave.quests = {};
+    this.rpgSave.openedChests = {};
+    this.rpgSave.worldRestored = false;
+    this._saveRpgSave();
+    this.dom.endingBlackScreen?.classList.add('hidden');
+    this.dom.cutsceneOverlay?.classList.add('hidden');
+    this.fightMode = 'rpg';
+    this.startNewRun(null);
+    this._showBanner(`NEW GAME+ ${this.rpgSave.ngPlus}`, 'ALL GEAR RETAINED · STRONGER FOES AWAIT');
+  }
+
+  continueFreeRoam() {
+    this.dom.endingBlackScreen?.classList.add('hidden');
+    this.dom.cutsceneOverlay?.classList.add('hidden');
+    this.rpgSave.worldRestored = true;
+    this.rpgSave.regionId = 'forest';
+    this._saveRpgSave();
+    this.fightMode = 'rpg';
+    this.startNewRun(null);
+    this._showBanner('FREE ROAM · WORLD RESTORED', 'BLUE SKIES & PEACE ACROSS ALL FIVE REALMS');
+  }
+
+  travelToRegion(regionId) {
+    if (regionId === 'endless_realm' && this._getCollectedCoreCount() < 5) return false;
+    if (!REGIONS[regionId]) return false;
+
+    this.rpgSave.regionId = regionId;
+    this._saveRpgSave();
+    this.closeRpgDrawer();
+
+    this.enemies.clearAll();
+    this.pickups.clear();
+    this.env.resetUrns();
+    this.player.position.set(0, 0, 14);
+    this.player.yaw = 0;
+
+    const def = REGIONS[regionId];
+    const corr = this._getCollectedCoreCount();
+    this.world.setEnabled(true);
+    this.world.setCorruption(corr, this.rpgSave.worldRestored);
+    this.world.loadRegion(regionId, this.rpgSave);
+
+    const diff = DIFFICULTIES[this.difficulty] || DIFFICULTIES.warrior;
+    if (regionId === 'endless_realm') {
+      this.enemies.spawnVoidKing(this.player.position, diff, this.rpgSave.ngPlus || 0);
+      this._showBanner('THE ENDLESS REALM', 'FINAL MISSION: DEFEAT THE VOID KING');
+    } else if (!this.rpgSave.worldRestored) {
+      this.enemies.spawnRegionPatrol(def, corr, this.player.position, diff, this.rpgSave.ngPlus || 0);
+      this._showBanner(def.name.toUpperCase(), `${def.coreName.toUpperCase()} · CORRUPTION ${corr}/5`);
+    } else {
+      this._showBanner(def.name.toUpperCase(), 'PEACE RESTORED · FREE ROAM');
+    }
+    this.audio.playWaveBanner();
+    this._syncHud();
+    return true;
+  }
+
+  _tryInteract() {
+    if (this.fightMode !== 'rpg' || !this._nearbyInteractable) return false;
+    const item = this._nearbyInteractable;
+    if (item.type === 'npc') {
+      const npc = item.data;
+      const q = this.rpgSave.quests[npc.questId] || { accepted: false, progress: 0, completed: false };
+      if (!q.accepted) {
+        q.accepted = true;
+        this.rpgSave.quests[npc.questId] = q;
+        this._saveRpgSave();
+        this.audio.playWaveBanner();
+        this._showBanner(`${npc.name.toUpperCase()} · SIDE QUEST`, `${npc.questTitle}: ${npc.questDesc}`);
+      } else if (!q.completed && q.progress >= npc.questGoal) {
+        q.completed = true;
+        this.rpgSave.quests[npc.questId] = q;
+        this.rpgSave.ore += npc.rewardOre;
+        this.records.bankEmbers = (this.records.bankEmbers || 0) + npc.rewardShards;
+        this.embers += npc.rewardShards;
+        this.gainXp(npc.rewardXp);
+        this._saveRecords();
+        this._saveRpgSave();
+        this.audio.playAchievement();
+        this._showBanner('QUEST COMPLETE!', `+${npc.rewardXp} XP · +${npc.rewardShards} EMBERS · +${npc.rewardOre} ORE`);
+      } else {
+        this._showBanner(npc.name.toUpperCase(), npc.greeting);
+      }
+      return true;
+    }
+
+    if (item.type === 'chest') {
+      item.mesh.visible = false;
+      this.rpgSave.openedChests[item.data.regionId] = true;
+      this.rpgSave.ore += 3;
+      this.rpgSave.essence += 2;
+      this.records.bankEmbers = (this.records.bankEmbers || 0) + 25;
+      this.embers += 25;
+      this.gainXp(80);
+      this._saveRecords();
+      this._saveRpgSave();
+      this.audio.playUpgrade();
+      this.vfx.spawnBurst(item.pos.clone().add(new THREE.Vector3(0, 0.8, 0)), 22, 'gold', 8);
+      this._showBanner('TREASURE CHEST OPENED!', '+25 EMBERS · +3 ORE · +2 ESSENCE · +80 XP');
+      return true;
+    }
+
+    if (item.type === 'boss_beacon') {
+      if (this.enemies.getActiveBoss()) return false;
+      const diff = DIFFICULTIES[this.difficulty] || DIFFICULTIES.warrior;
+      const corr = this._getCollectedCoreCount();
+      this.enemies.spawnNamedBoss(item.data.bossName, item.data.variant, 3 + corr, this.player.position, diff, item.data.coreId, false);
+      this.audio.playWaveBanner();
+      this._showBanner(item.data.bossName, 'REGION GUARDIAN AWAKENS!');
+      return true;
+    }
+
+    if (item.type === 'secret_altar') {
+      if (this.enemies.getActiveBoss()) return false;
+      const diff = DIFFICULTIES[this.difficulty] || DIFFICULTIES.warrior;
+      const corr = this._getCollectedCoreCount();
+      this.enemies.spawnNamedBoss(`CORRUPTED ${item.data.miniBossName}`, 'executioner', 4 + corr, this.player.position, diff, null, true);
+      this.audio.playBossRedWarning();
+      this._showBanner(`SECRET BOSS: CORRUPTED ${item.data.miniBossName}`, 'VOID CORRUPTION SURGES!');
+      return true;
+    }
+    return false;
+  }
+
+  openRpgDrawer(tab = 'map') {
+    if (this.mode === 'drawer') {
+      this.drawerTab = tab;
+      this._renderRpgDrawer();
+      return;
+    }
+    this._drawerReturnMode = this.mode;
+    this.mode = 'drawer';
+    this.drawerTab = tab;
+    this.controls.setGameplayActive(false);
+    this.audio.setBossDrums(false);
+    this.dom.pauseScreen.classList.add('hidden');
+    this.dom.reticle.classList.add('hidden');
+    this._renderRpgDrawer();
+    this.dom.rpgDrawer?.classList.remove('hidden');
+  }
+
+  closeRpgDrawer() {
+    if (this.mode !== 'drawer') return;
+    this.dom.rpgDrawer?.classList.add('hidden');
+    const prev = this._drawerReturnMode || 'playing';
+    this.mode = prev;
+    if (prev === 'playing') {
+      this.dom.reticle.classList.remove('hidden');
+      this.controls.setGameplayActive(true);
+      this.controls.requestPointerLockIfDesktop();
+      this.lastTime = performance.now();
+    } else if (prev === 'menu') {
+      this.dom.startScreen.classList.remove('hidden');
+    }
+    this._syncHud();
+  }
+
+  _renderRpgDrawer() {
+    const tab = this.drawerTab || 'map';
+    if (this.dom.drawerTabs) {
+      for (const [k, btn] of Object.entries(this.dom.drawerTabs)) {
+        btn?.classList.toggle('active', k === tab);
+      }
+    }
+    const body = this.dom.rpgDrawerBody;
+    if (!body) return;
+    const coresCount = this._getCollectedCoreCount();
+    if (this.dom.drawerSubtitle) {
+      this.dom.drawerSubtitle.textContent = `LV.${this.rpgSave.level} · ${coresCount}/5 CORES · ✦${this.records.bankEmbers || 0} · ⛏${this.rpgSave.ore || 0} ORE · ✧${this.rpgSave.essence || 0} ESSENCE`;
+    }
+
+    if (tab === 'map') {
+      let html = '<div class="drawer-list">';
+      for (const rId of REGION_ORDER) {
+        const r = REGIONS[rId];
+        const claimed = Boolean(this.rpgSave.cores[r.coreId]);
+        const here = this.fightMode === 'rpg' && this.rpgSave.regionId === rId;
+        html += `
+          <button class="drawer-card ${here ? 'active' : ''}" data-travel="${rId}" type="button">
+            <div class="drawer-card-top">
+              <strong>${r.name}</strong>
+              <span class="drawer-pill ${claimed ? 'done' : ''}">${claimed ? '✓ ' + r.coreName : r.coreName}</span>
+            </div>
+            <div class="drawer-card-sub">Boss: ${r.mainBossName} · Mini-Boss: ${r.miniBossName}</div>
+          </button>`;
+      }
+      const unlockedVoid = coresCount >= 5;
+      html += `
+        <button class="drawer-card void-card ${unlockedVoid ? '' : 'locked'}" data-travel="endless_realm" ${unlockedVoid ? '' : 'disabled'} type="button">
+          <div class="drawer-card-top">
+            <strong>🌌 The Endless Realm (Final Mission)</strong>
+            <span class="drawer-pill">${unlockedVoid ? 'PORTAL OPEN!' : `LOCKED (${coresCount}/5 CORES)`}</span>
+          </div>
+          <div class="drawer-card-sub">Confront The Void King in a 3-Phase cosmic battle.</div>
+        </button></div>`;
+      body.innerHTML = html;
+      body.querySelectorAll('[data-travel]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          if (this.fightMode !== 'rpg') {
+            this.fightMode = 'rpg';
+            this.rpgSave.hasStarted = true;
+            this.rpgSave.regionId = btn.dataset.travel;
+            this._saveRpgSave();
+            this.closeRpgDrawer();
+            this.startNewRun(null);
+          } else {
+            this.travelToRegion(btn.dataset.travel);
+          }
+        });
+      });
+    } else if (tab === 'skills') {
+      const xpNeeded = 100 + (this.rpgSave.level - 1) * 65;
+      const sp = this.rpgSave.skillPoints || 0;
+      const branches = [
+        { id: 'mastery', name: '⚔️ Blade & Axe Mastery', desc: '+12% Weapon Damage per rank' },
+        { id: 'magic', name: '✨ Elemental Magic', desc: '+18% Magic Power & -10% Cooldown per rank' },
+        { id: 'vitality', name: '🛡 Guardian Vitality', desc: '+20 Max HP & +12% Rage Gain per rank' }
+      ];
+      let html = `<div class="drawer-xp-box"><strong>GUARDIAN LEVEL ${this.rpgSave.level}</strong> · XP ${this.rpgSave.xp}/${xpNeeded} · <span style="color:#ffd97d">SKILL POINTS: ${sp}</span></div><div class="drawer-list">`;
+      for (const b of branches) {
+        const rk = this.rpgSave.skills[b.id] || 0;
+        html += `
+          <button class="drawer-card" data-skill="${b.id}" ${sp <= 0 || rk >= 5 ? 'disabled' : ''} type="button">
+            <div class="drawer-card-top">
+              <strong>${b.name}</strong>
+              <span class="drawer-pill">RANK ${rk}/5</span>
+            </div>
+            <div class="drawer-card-sub">${b.desc}</div>
+          </button>`;
+      }
+      html += '</div><div class="forge-sec-title" style="margin-top:10px;">5 ELEMENTAL MAGICS (CAST WITH 1 / RUNIC · CYCLE WITH 5 / B)</div><div class="drawer-list">';
+      const unlockedMagics = this.getUnlockedMagics();
+      for (const mId of MAGIC_ORDER) {
+        const m = ELEMENTAL_MAGICS[mId];
+        const unlocked = unlockedMagics.includes(mId);
+        const eq = this.player.activeMagicId === mId;
+        html += `
+          <button class="drawer-card ${eq ? 'active' : ''} ${unlocked ? '' : 'locked'}" data-magic="${mId}" ${unlocked ? '' : 'disabled'} type="button">
+            <div class="drawer-card-top">
+              <strong>${m.icon} ${m.name}</strong>
+              <span class="drawer-pill">${eq ? 'EQUIPPED' : unlocked ? 'EQUIP' : 'LOCKED'}</span>
+            </div>
+            <div class="drawer-card-sub">${m.desc}</div>
+          </button>`;
+      }
+      html += '</div>';
+      body.innerHTML = html;
+      body.querySelectorAll('[data-skill]').forEach((btn) => btn.addEventListener('click', () => this.buySkill(btn.dataset.skill)));
+      body.querySelectorAll('[data-magic]').forEach((btn) => btn.addEventListener('click', () => this.selectElementalMagic(btn.dataset.magic)));
+    } else if (tab === 'quests') {
+      const mainObj =
+        this.rpgSave.worldRestored
+          ? 'The Void has been erased. Enjoy Free Roam or begin New Game+!'
+          : coresCount >= 5
+            ? 'All 5 Divine Cores united! Travel to The Endless Realm via the World Map to defeat The Void King.'
+            : `Claim the 5 Divine Cores across the 5 Regions (${coresCount}/5 collected). World Corruption scales with each Core!`;
+      let html = `<div class="drawer-xp-box"><strong>MAIN STORY: THE LAST GUARDIAN</strong><div style="margin-top:4px;color:#cdd7e8">${mainObj}</div></div><div class="drawer-list">`;
+      for (const rId of REGION_ORDER) {
+        const npc = REGIONS[rId].npc;
+        const q = this.rpgSave.quests[npc.questId] || { accepted: false, progress: 0, completed: false };
+        const status = q.completed ? '✓ COMPLETED' : q.accepted ? `${Math.min(q.progress, npc.questGoal)}/${npc.questGoal}` : 'TALK TO ' + npc.name.toUpperCase();
+        html += `
+          <div class="drawer-card ${q.completed ? 'active' : ''}">
+            <div class="drawer-card-top">
+              <strong>${npc.questTitle} (${REGIONS[rId].name})</strong>
+              <span class="drawer-pill">${status}</span>
+            </div>
+            <div class="drawer-card-sub">${npc.questDesc} · Reward: ${npc.rewardXp} XP, ${npc.rewardShards} Embers, ${npc.rewardOre} Ore</div>
+          </div>`;
+      }
+      html += '</div>';
+      body.innerHTML = html;
+    }
+  }
+
+  _startEndingCutscene(voidKing) {
+    this.mode = 'cutscene';
+    this.controls.setGameplayActive(false);
+    this._leaveCombatUI();
+    this.dom.hud.classList.add('hidden');
+    this.dom.reticle.classList.add('hidden');
+    this.dom.bossHud.classList.add('hidden');
+    this.cutsceneState = { active: true, index: 0, timer: 0, voidKing };
+    this.dom.cutsceneOverlay?.classList.remove('hidden');
+    this.dom.cutsceneMirrorStage?.classList.add('hidden');
+    this.dom.cutsceneMirrorStage?.classList.remove('smirk');
+    this.dom.endingBlackScreen?.classList.add('hidden');
+    this._applyCutsceneStep(0);
+  }
+
+  _applyCutsceneStep(idx) {
+    const step = ENDING_SCENES[idx];
+    if (!step) return;
+    this.cutsceneState.index = idx;
+    this.cutsceneState.timer = 0;
+
+    if (this.dom.cutsceneSpeaker) this.dom.cutsceneSpeaker.textContent = step.speaker || '';
+    if (this.dom.cutsceneText) this.dom.cutsceneText.textContent = step.text || '';
+
+    if (step.action === 'shatter_mask') {
+      this.cutsceneState.voidKing?.shatterMask?.();
+      this.audio.playGuardBreak();
+    } else if (step.action === 'restore_world') {
+      this.rpgSave.worldRestored = true;
+      this._saveRpgSave();
+      this.world.setCorruption(0, true);
+      this.world.loadRegion('forest', this.rpgSave);
+      this.enemies.clearAll();
+      this.audio.playBossVictory();
+      this.parryFlashTimer = 0.65;
+      this.vfx.spawnRing(this.player.position, { color: 0xffe478, startScale: 0.8, endScale: 16, duration: 1.2 });
+    } else if (step.action === 'mirror_calm') {
+      this.dom.cutsceneMirrorStage?.classList.remove('hidden');
+      this.dom.cutsceneMirrorStage?.classList.remove('smirk');
+    } else if (step.action === 'mirror_smirk') {
+      this.dom.cutsceneMirrorStage?.classList.remove('hidden');
+      this.dom.cutsceneMirrorStage?.classList.add('smirk');
+      this.audio.playExecutePrompt();
+    } else if (step.action === 'cut_to_black') {
+      this.cutsceneState.active = false;
+      this.dom.cutsceneOverlay?.classList.add('hidden');
+      this.dom.endingBlackScreen?.classList.remove('hidden');
+    }
+  }
+
+  advanceCutscene() {
+    if (this.mode !== 'cutscene') return;
+    const next = this.cutsceneState.index + 1;
+    if (next < ENDING_SCENES.length) {
+      this._applyCutsceneStep(next);
+    }
   }
 
   _loadRecords() {
@@ -288,7 +869,7 @@ export class Game {
   }
 
   setFightMode(modeKey) {
-    if (!['campaign', 'bossrush', 'endless', 'training'].includes(modeKey)) return;
+    if (!['rpg', 'campaign', 'bossrush', 'endless', 'training'].includes(modeKey)) return;
     this.fightMode = modeKey;
     this.syncSettingsUI();
   }
@@ -679,12 +1260,16 @@ export class Game {
     }
 
     const diffConf = DIFFICULTIES[this.difficulty] || DIFFICULTIES.warrior;
+    this.player.skillBonuses = { ...this.rpgSave.skills };
+    this.player.arenaRadius = this.fightMode === 'rpg' ? OPEN_WORLD_RADIUS : ARENA_RADIUS;
     this.player.reset();
     this.player.setSkin(this.records.equippedSkin || 'spartan');
     this.player.setAxeLoadout(this.records.equippedAxe || 'leviathan', this.records.axeLevel || 1);
+    this.player.activeMagicId = this.rpgSave.activeMagic || null;
     this.player.baseParryWindow = diffConf.parryWindow;
     this.companion.reset();
     this.env.resetUrns();
+    this.world.setEnabled(this.fightMode === 'rpg');
     this.enemies.clearAll();
     this.vfx.clearOverlay();
 
@@ -1202,6 +1787,11 @@ export class Game {
     this.env.resetUrns();
     const diff = DIFFICULTIES[this.difficulty] || DIFFICULTIES.warrior;
 
+    if (this.fightMode === 'rpg') {
+      this.travelToRegion(this.rpgSave.regionId || 'forest');
+      return;
+    }
+
     if (this.fightMode === 'training') {
       this.enemies.spawnTrainingDummy(this.player.position);
       this.enemies.setDummyAttack(this.dummyAttackOn);
@@ -1447,6 +2037,57 @@ export class Game {
       this._saveRecords();
     }
     this._addScore(enemy.isBoss ? 1200 : enemy.isBrute ? 250 : 120);
+
+    // RPG XP, Crafting Materials, Side-Quest Progress, Divine Cores & Void King Ending!
+    if (this.fightMode !== 'training') {
+      const xpGain = enemy.isVoidKing ? 500 : enemy.isBoss ? 180 : enemy.isBrute ? 45 : 22;
+      this.gainXp(xpGain);
+      if (enemy.isBoss) {
+        this.rpgSave.essence = (this.rpgSave.essence || 0) + (enemy.isSecretBoss ? 5 : 3);
+        this.rpgSave.ore = (this.rpgSave.ore || 0) + 3;
+      } else if (Math.random() < 0.45) {
+        this.rpgSave.essence = (this.rpgSave.essence || 0) + 1;
+      }
+
+      if (this.fightMode === 'rpg') {
+        const reg = REGIONS[this.rpgSave.regionId];
+        if (reg && reg.npc) {
+          const q = this.rpgSave.quests[reg.npc.questId];
+          if (q && q.accepted && !q.completed) {
+            q.progress = (q.progress || 0) + 1;
+            if (q.progress >= reg.npc.questGoal) {
+              this._showBanner('QUEST OBJECTIVE READY!', `RETURN TO ${reg.npc.name.toUpperCase()} FOR REWARDS`);
+            }
+          }
+        }
+
+        // Region Main Boss Defeated -> Claim Divine Core & Escalate World Corruption!
+        if (enemy.regionCoreId && !this.rpgSave.cores[enemy.regionCoreId]) {
+          this.rpgSave.cores[enemy.regionCoreId] = true;
+          this.rpgSave.activeMagic = enemy.regionCoreId;
+          this.player.activeMagicId = enemy.regionCoreId;
+          const totalCores = this._getCollectedCoreCount();
+          this.world.setCorruption(totalCores, this.rpgSave.worldRestored);
+          this._saveRpgSave();
+          const mDef = ELEMENTAL_MAGICS[enemy.regionCoreId];
+          this.audio.playAchievement();
+          this._showBanner(
+            `DIVINE CORE CLAIMED (${totalCores}/5)!`,
+            totalCores >= 5
+              ? `${mDef.name.toUpperCase()} UNLOCKED · THE ENDLESS REALM PORTAL IS OPEN!`
+              : `${mDef.name.toUpperCase()} UNLOCKED · VOID CORRUPTION SPREADS!`
+          );
+        } else {
+          this._saveRpgSave();
+        }
+
+        // Defeating Phase 3 of The Void King triggers the Scripted 5-Act Twist Ending Cutscene!
+        if (enemy.isVoidKing) {
+          this._startEndingCutscene(enemy);
+          return;
+        }
+      }
+    }
 
     // Defeated enemies drop glowing Ember Shards that magnetize to the player
     this.pickups.spawnShards(enemy.position, enemy.isBoss ? 22 : enemy.isBrute ? 6 : 3);
@@ -1792,17 +2433,20 @@ export class Game {
       }
     }
 
-    // Dual Weapon Stance HUD + Dynamic Throw/Recall/Grapple Button
-    const isBlades = p.weaponStance === 'blades';
-    const axeOut = !isBlades && p.axeState !== 'held';
+    // Dual Weapon Stance HUD + Dynamic Throw/Recall/Grapple/Shoot Button
+    const st = p.weaponStance;
+    const isBlades = st === 'blades';
+    const isSword = st === 'sword';
+    const isBow = st === 'bow';
+    const axeOut = st === 'axe' && p.axeState !== 'held';
     if (this.dom.weaponChip) {
-      this.dom.weaponChip.textContent = isBlades ? '🔥 BLADES [2/C]' : '🪓 AXE [2/C]';
+      this.dom.weaponChip.textContent = isBlades ? '🔥 BLADES [2/C]' : isSword ? '⚔️ SWORD [2/C]' : isBow ? '🏹 BOW [2/C]' : '🪓 AXE [2/C]';
       this.dom.weaponChip.classList.toggle('blades-mode', isBlades);
     }
     if (this.dom.touchWeapon) {
-      this.dom.touchWeapon.classList.toggle('blades-active', isBlades);
-      if (this.dom.touchWeaponIcon) this.dom.touchWeaponIcon.textContent = isBlades ? '🪓' : '🔥';
-      if (this.dom.touchWeaponLabel) this.dom.touchWeaponLabel.textContent = isBlades ? 'AXE' : 'BLADES';
+      this.dom.touchWeapon.classList.toggle('blades-active', st !== 'axe');
+      if (this.dom.touchWeaponIcon) this.dom.touchWeaponIcon.textContent = isBlades ? '⚔️' : isSword ? '🏹' : isBow ? '🪓' : '🔥';
+      if (this.dom.touchWeaponLabel) this.dom.touchWeaponLabel.textContent = isBlades ? 'SWORD' : isSword ? 'BOW' : isBow ? 'AXE' : 'BLADES';
     }
 
     if (isBlades) {
@@ -1812,6 +2456,18 @@ export class Game {
       this.dom.touchAxe.classList.add('grapple-ready');
       if (this.dom.touchAxeIcon) this.dom.touchAxeIcon.textContent = '⛓';
       this.dom.touchAxeLabel.textContent = 'GRAPPLE';
+    } else if (isBow) {
+      this.dom.axeChip.textContent = 'SPIRIT SHOT [R]';
+      this.dom.axeChip.classList.remove('embedded');
+      this.dom.touchAxe.classList.remove('grapple-ready', 'recall-ready');
+      if (this.dom.touchAxeIcon) this.dom.touchAxeIcon.textContent = '🏹';
+      this.dom.touchAxeLabel.textContent = 'SHOOT';
+    } else if (isSword) {
+      this.dom.axeChip.textContent = 'THRUST [R]';
+      this.dom.axeChip.classList.remove('embedded');
+      this.dom.touchAxe.classList.remove('grapple-ready', 'recall-ready');
+      if (this.dom.touchAxeIcon) this.dom.touchAxeIcon.textContent = '⚔️';
+      this.dom.touchAxeLabel.textContent = 'THRUST';
     } else {
       this.dom.axeChip.textContent = axeOut ? 'RECALL AXE [R]' : 'AXE READY [R]';
       this.dom.axeChip.classList.toggle('embedded', axeOut);
@@ -1841,7 +2497,11 @@ export class Game {
     }
 
     // Wave / Mode Header & Style Combo Ranker
-    if (this.fightMode === 'training') {
+    if (this.fightMode === 'rpg') {
+      const reg = REGIONS[this.rpgSave.regionId] || REGIONS.forest;
+      this.dom.waveLabel.textContent = reg.name.toUpperCase();
+      this.dom.foesLabel.textContent = `LV.${this.rpgSave.level} · ${this._getCollectedCoreCount()}/5 CORES`;
+    } else if (this.fightMode === 'training') {
       this.dom.waveLabel.textContent = 'TRAINING ARENA';
       this.dom.foesLabel.textContent = this.dummyAttackOn ? 'SPARRING ON' : 'FREE PRACTICE';
     } else if (this.fightMode === 'bossrush') {
@@ -2055,9 +2715,36 @@ export class Game {
         return;
       }
 
-      if (this.mode === 'paused') {
+      if (this.mode === 'cutscene') {
+        this.elapsed += rawDt;
+        this.env.update(rawDt, this.elapsed);
+        this.world.update(rawDt, this.elapsed);
+        this.vfx.update(rawDt, this.camera);
+        if (this.cutsceneState.active) {
+          this.cutsceneState.timer += rawDt;
+          const step = ENDING_SCENES[this.cutsceneState.index];
+          if (this.cutsceneState.voidKing && (step.action === 'shatter_mask' || step.action === 'zoom_face')) {
+            const vk = this.cutsceneState.voidKing.position;
+            this.camera.position.lerp(new THREE.Vector3(vk.x, vk.y + 2.35, vk.z + 3.1), Math.min(1, rawDt * 4));
+            this.camera.lookAt(vk.x, vk.y + 2.15, vk.z);
+          } else {
+            this.cameraYaw += rawDt * 0.25;
+            this._updateCamera(rawDt, false);
+          }
+          if (step && this.cutsceneState.timer >= step.duration) {
+            this.advanceCutscene();
+          }
+        }
+        this.renderer.render(this.scene, this.camera);
+        return;
+      }
+
+      if (this.mode === 'paused' || this.mode === 'drawer') {
         const input = this.controls.consumeFrameInput(rawDt);
-        if (input.pause) this.resume();
+        if (input.pause) {
+          if (this.mode === 'drawer') this.closeRpgDrawer();
+          else this.resume();
+        }
         this.renderer.render(this.scene, this.camera);
         return;
       }
@@ -2109,9 +2796,11 @@ export class Game {
           const newStance = this.player.toggleWeaponStance();
           if (newStance) {
             const axeDef = this.player.getActiveAxeDef();
+            const label =
+              newStance === 'blades' ? 'TWIN BLADES OF ASH' : newStance === 'sword' ? 'GUARDIAN SWORD' : newStance === 'bow' ? 'SPIRIT BOW' : `${axeDef.shortName} • LV.${this.player.axeLevel}`;
             this.vfx.spawnCallout(
               this.player.position.clone().add(new THREE.Vector3(0, 2.35, 0)),
-              newStance === 'blades' ? 'TWIN BLADES OF ASH' : `${axeDef.shortName} • LV.${this.player.axeLevel}`,
+              label,
               newStance === 'blades' ? 'callout-heavy' : 'callout-interrupt',
               0.75
             );
@@ -2120,27 +2809,32 @@ export class Game {
         if (input.nextAxe) {
           this._cycleUnlockedAxe();
         }
+        if (input.nextMagic) {
+          this._cycleElementalMagic();
+        }
         if (input.summon) {
           if (this.companion.triggerSummon(this.player.position, this.player.yaw)) {
             this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.3);
             this.vibrate([22]);
           }
         }
-        if (input.execute && this._tryExecute()) {
-          // Finisher started
+        if (input.execute) {
+          if (!this._tryExecute()) {
+            this._tryInteract();
+          }
         } else if (input.dodge) {
           this.player.triggerDodge(input.moveX, input.moveY, this.cameraYaw);
         } else {
           if (input.rage) this.player.activateRage();
-          if (input.runic) this.player.triggerRunicSlam(this.cameraYaw);
+          if (input.runic) this._castElementalMagic(this.cameraYaw);
           if (input.axe) {
             const axeOutcome = this.player.triggerAxeAction(this.cameraYaw, aimTarget, this.enemies.enemies);
             if (axeOutcome && axeOutcome.rippedEnemy) {
               this._resolveAxeEnemyHit(axeOutcome.rippedEnemy, 'rip');
             }
           }
-          if (input.heavy) this.player.triggerHeavyAttack(this.cameraYaw);
-          if (input.light) this.player.triggerLightAttack(this.cameraYaw);
+          if (input.heavy) this.player.triggerHeavyAttack(this.cameraYaw, aimTarget);
+          if (input.light) this.player.triggerLightAttack(this.cameraYaw, aimTarget);
         }
       }
 
@@ -2181,6 +2875,21 @@ export class Game {
 
       this.elapsed += simDt;
       this.env.update(simDt, this.elapsed);
+      this.world.update(simDt, this.elapsed);
+
+      // Open-World Interactable Prompt (NPCs, Hidden Chests, Boss Beacons, Secret Altars)
+      if (this.fightMode === 'rpg') {
+        this._nearbyInteractable = this.world.findNearbyInteractable(this.player.position, 3.6);
+        if (this.dom.interactPrompt) {
+          this.dom.interactPrompt.classList.toggle('hidden', !this._nearbyInteractable);
+          if (this._nearbyInteractable) {
+            this.dom.interactPrompt.textContent = `[E] ${this._nearbyInteractable.label}`;
+          }
+        }
+      } else {
+        this._nearbyInteractable = null;
+        this.dom.interactPrompt?.classList.add('hidden');
+      }
 
       if (this.comboTimer > 0) {
         this.comboTimer -= simDt;
@@ -2194,6 +2903,24 @@ export class Game {
         onAxeHitEnemy: (enemy, mode) => this._resolveAxeEnemyHit(enemy, mode),
         onChainHitEnemy: (enemy) => this._resolveChainEnemyHit(enemy),
         onRunicHitEnemy: (enemy) => this._resolveRunicEnemyHit(enemy),
+        onArrowHitEnemy: (enemy, arrow) => {
+          const res = enemy.takeHit({
+            attackerPos: this.player.position,
+            damage: arrow.dmg,
+            stagger: arrow.stagger,
+            breaksGuard: arrow.isHeavy,
+            knockback: 1.4,
+            isHeavy: arrow.isHeavy,
+            isRangedAxe: true,
+            audio: this.audio
+          });
+          if (res.outcome !== 'ignored') {
+            this._bumpCombo(1);
+            this._addScore(res.damageApplied);
+            this.player.addRage(5);
+            if (res.outcome === 'killed') this._onEnemyKilled(enemy);
+          }
+        },
         onAxeMove: (pos) => this.env.hitUrnsInRadius(pos, 0.85, (u) => this._onUrnSmashed(u)),
         onRunicWaveMove: (pos) => this.env.hitUrnsInRadius(pos, 1.9, (u) => this._onUrnSmashed(u))
       };
@@ -2272,8 +2999,8 @@ export class Game {
         }
       }
 
-      // Check Wave Completion -> award Style Rank bonus shards, magnetize Ember Shards & open Upgrade Shrine
-      if (this.fightMode !== 'training' && !this.bossVictoryPending && this.enemies.getAliveCount() === 0) {
+      // Check Wave Completion -> award Style Rank bonus shards, magnetize Ember Shards & open Upgrade Shrine (Arena modes only; Open-World RPG stays open!)
+      if (this.fightMode !== 'training' && this.fightMode !== 'rpg' && !this.bossVictoryPending && this.enemies.getAliveCount() === 0) {
         if (!this.waveClearPending) {
           this.waveClearPending = true;
           this.waveTimer = 1.45;

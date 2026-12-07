@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { ARENA_RADIUS } from './environment.js';
 import { BossTitan } from './boss.js';
+import { VoidKingBoss } from './voidking.js';
 import { createRim } from './rim.js';
 
 const _proj = new THREE.Vector3();
@@ -957,6 +958,34 @@ export class EnemyManager {
     this.vfx.spawnBurst(pos.clone().add(new THREE.Vector3(0, 1.5, 0)), 24, 'orange', 7);
     this.enemies.push(boss);
     return boss;
+  }
+
+  spawnNamedBoss(name, variant, waveNum, playerPos, diff = { hp: 1, dmg: 1 }, coreId = null, isSecret = false) {
+    const boss = this.spawnBossByVariant(variant, waveNum, playerPos, diff);
+    boss.name = name;
+    boss.regionCoreId = coreId;
+    boss.isSecretBoss = isSecret;
+    return boss;
+  }
+
+  spawnVoidKing(playerPos, diff = { hp: 1, dmg: 1 }, ngPlusLevel = 0) {
+    const pos = new THREE.Vector3(0, 0, -14);
+    const vk = new VoidKingBoss(this.scene, this.vfx, pos, diff, ngPlusLevel);
+    this.vfx.spawnRing(pos, { color: 0xc84dff, startScale: 0.8, endScale: 6.5, duration: 0.75 });
+    this.vfx.spawnBurst(pos.clone().add(new THREE.Vector3(0, 2.0, 0)), 32, 'amethyst', 9);
+    this.enemies.push(vk);
+    return vk;
+  }
+
+  spawnRegionPatrol(regionDef, corruptionLevel, playerPos, diff = { hp: 1, dmg: 1 }, ngPlusLevel = 0) {
+    const scale = {
+      hp: (diff.hp || 1) * (1 + corruptionLevel * 0.16 + ngPlusLevel * 0.3),
+      dmg: (diff.dmg || 1) * (1 + corruptionLevel * 0.12 + ngPlusLevel * 0.22)
+    };
+    const specs = ['raider', 'raider', 'brute'];
+    if (corruptionLevel >= 1 || regionDef.id !== 'forest') specs.push('acolyte');
+    if (corruptionLevel >= 2) specs.push('raider', 'brute');
+    this._spawnSpecsRing(specs, 1 + corruptionLevel, playerPos, scale);
   }
 
   spawnEndlessWave(waveNum, playerPos, diff = { hp: 1, dmg: 1 }) {
