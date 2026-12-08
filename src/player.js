@@ -399,14 +399,15 @@ export class Player {
     this.yaw = 0;
     this.root.rotation.y = 0;
 
-    // Survival Stats (Free Fire 200 HP + Lv.1/2/3 Armor Shield!)
-    this.maxHp = 200;
-    this.hp = 200;
-    this.armorLevel = 0; // 0, 1 (50), 2 (100), 3 (150)
-    this.armor = 0;
-    this.maxArmor = 0;
+    // Survival Stats (350 HP + Lv.2 100 Armor Shield!)
+    this.maxHp = 350;
+    this.hp = 350;
+    this.armorLevel = 2; // 0, 1 (50), 2 (100), 3 (150)
+    this.armor = 100;
+    this.maxArmor = 100;
     this.medkits = 2;
-    this.medkitTimer = 0; // 1.5s channel
+    this.medkitDuration = 0.8;
+    this.medkitTimer = 0; // 0.8s channel
     this.weaponTier = 1; // Upgraded via Supply Crates (+20% dmg/tier)
 
     // Locomotion: Jump, Crouch/Slide, Sprint, Dodge
@@ -419,6 +420,7 @@ export class Player {
     this.dodgeCooldown = 0;
     this.dodgeDir = new THREE.Vector3();
     this.invulnTimer = 0;
+    this.damageCooldown = 0;
 
     // 3 Weapon Slots: 1='rifle', 2='axe', 3='blades'
     this.activeSlot = 1;
@@ -518,9 +520,20 @@ export class Player {
 
   startMedkit() {
     if (!this.isAlive() || this.medkits <= 0 || this.hp >= this.maxHp || this.medkitTimer > 0) return false;
-    this.medkitTimer = 1.5;
+    this.medkitTimer = this.medkitDuration;
     this.audio.playHealOrb();
     return true;
+  }
+
+  healOnKill(amount = 25) {
+    if (!this.isAlive()) return;
+    const prev = this.hp;
+    this.hp = Math.min(this.maxHp, this.hp + amount);
+    const gained = Math.round(this.hp - prev);
+    if (gained > 0) {
+      this.vfx.spawnBurst(this.root.position.clone().add(new THREE.Vector3(0, 1.2, 0)), 10, 'frost', 4.5);
+      this.vfx.spawnCallout(this.root.position.clone().add(new THREE.Vector3(0, 2.25, 0)), `+${gained} HP`, 'callout-heal');
+    }
   }
 
   triggerReloadOrAxe(cameraYaw, aimTargetPoint) {
@@ -557,7 +570,7 @@ export class Player {
   }
 
   receiveDamage(rawDmg, callbacks) {
-    if (!this.isAlive() || this.invulnTimer > 0) return false;
+    if (!this.isAlive() || this.invulnTimer > 0 || this.damageCooldown > 0) return false;
     let dmg = rawDmg;
     if (this.armor > 0) {
       const absorbed = Math.min(this.armor, Math.round(rawDmg * 0.55));
@@ -565,6 +578,7 @@ export class Player {
       dmg -= absorbed;
     }
     this.hp = Math.max(0, this.hp - dmg);
+    this.damageCooldown = 0.8;
     this.medkitTimer = 0; // Interrupt medkit on hit
     this.audio.playPlayerHurt();
     this.vfx.spawnBurst(this.root.position.clone().add(new THREE.Vector3(0, 1.2, 0)), 8, 'crimson', 5.5);
@@ -606,7 +620,7 @@ export class Player {
     grp.lookAt(muzzle.clone().add(dir));
     this.scene.add(grp);
 
-    const dmg = Math.round(28 * (1 + (this.weaponTier - 1) * 0.2));
+    const dmg = Math.round(38 * (1 + (this.weaponTier - 1) * 0.2));
     this.bolts.push({ mesh: grp, pos: muzzle, vel: dir.multiplyScalar(78), dmg, life: 1.25 });
     this.audio.playRifleShot?.();
     this.vfx.spawnBurst(muzzle, 4, 'electric', 4, 2);
@@ -623,6 +637,7 @@ export class Player {
     if (this.fireCooldown > 0) this.fireCooldown -= dt;
     if (this.dodgeCooldown > 0) this.dodgeCooldown -= dt;
     if (this.invulnTimer > 0) this.invulnTimer -= dt;
+    if (this.damageCooldown > 0) this.damageCooldown -= dt;
     if (this.meleeResetTimer > 0) this.meleeResetTimer -= dt;
 
     // Medkit channel
@@ -631,10 +646,10 @@ export class Player {
       if (this.medkitTimer <= 0) {
         this.medkitTimer = 0;
         this.medkits = Math.max(0, this.medkits - 1);
-        this.hp = Math.min(this.maxHp, this.hp + 50);
+        this.hp = Math.min(this.maxHp, this.hp + 100);
         this.audio.playHealOrb();
         this.vfx.spawnBurst(this.root.position.clone().add(new THREE.Vector3(0, 1.2, 0)), 14, 'frost', 5.5);
-        this.vfx.spawnCallout(this.root.position.clone().add(new THREE.Vector3(0, 2.3, 0)), '+50 HP MEDKIT', 'callout-heal');
+        this.vfx.spawnCallout(this.root.position.clone().add(new THREE.Vector3(0, 2.3, 0)), '+100 HP MEDKIT', 'callout-heal');
       }
     }
 
@@ -760,7 +775,7 @@ export class Player {
           this.meleeStep % 2 === 0
         );
         events.meleeHit = {
-          dmg: Math.round((isBlades ? 34 : 52) * tierMul),
+          dmg: Math.round((isBlades ? 46 : 70) * tierMul),
           range: isBlades ? 4.1 : 3.5,
           arcDot: isBlades ? -0.35 : 0.0,
           heavy: !isBlades,
@@ -829,7 +844,7 @@ export class Player {
         const hitR = e.isBoss ? 1.8 : 1.05;
         if (dx * dx + dz * dz < hitR * hitR && Math.abs(this.axePos.y - (e.position.y + 1.3)) < 1.8) {
           this.axeHitSet.add(e);
-          const dmg = Math.round(74 * (1 + (this.weaponTier - 1) * 0.2));
+          const dmg = Math.round(100 * (1 + (this.weaponTier - 1) * 0.2));
           callbacks?.onAxeHitEnemy?.(e, dmg, this.axePos);
           this.axeState = 'embedded';
           this.audio.playAxeStick();
@@ -869,7 +884,8 @@ export class Player {
         if (!e.isAlive() || this.axeHitSet.has(e)) continue;
         if (Math.hypot(e.position.x - this.axePos.x, e.position.z - this.axePos.z) < 1.25) {
           this.axeHitSet.add(e);
-          callbacks?.onAxeHitEnemy?.(e, 48, this.axePos);
+          const returnDmg = Math.round(65 * (1 + (this.weaponTier - 1) * 0.2));
+          callbacks?.onAxeHitEnemy?.(e, returnDmg, this.axePos);
         }
       }
     }

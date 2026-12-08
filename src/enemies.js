@@ -48,7 +48,7 @@ class Raider {
     const names = RAIDER_NAMES[type] || RAIDER_NAMES.marksman;
     this.name = names[index % names.length];
 
-    this.maxHp = type === 'rusher' ? 120 : 88;
+    this.maxHp = type === 'rusher' ? 90 : 66;
     this.hp = this.maxHp;
     this.radius = type === 'rusher' ? 0.65 : 0.56;
     this.moveSpeed = type === 'rusher' ? 5.6 : 4.2;
@@ -72,7 +72,8 @@ class Raider {
 
     this.state = 'patrol'; // patrol | engage | windup | strike | dead
     this.stateTimer = 0;
-    this.attackCooldown = 0.8 + Math.random() * 1.1;
+    this.attackCooldown = 1.6 + Math.random() * 1.1;
+    this.canMeleeEngage = true;
     this.strafeDir = Math.random() < 0.5 ? -1 : 1;
     this.strafeTimer = 1.5 + Math.random() * 2;
     this.walkPhase = Math.random() * Math.PI * 2;
@@ -324,7 +325,7 @@ class Raider {
         if (this.stateTimer >= 0.52) {
           this.telegraphMat.opacity = 0;
           this.state = 'engage';
-          this.attackCooldown = 1.65 + Math.random() * 0.7;
+          this.attackCooldown = 2.45 + Math.random() * 0.7;
           this.lastShotTime = elapsed;
           spawnBolt(this, player.position);
         }
@@ -368,7 +369,7 @@ class Raider {
           this.stateTimer = 0;
           this.telegraphMat.opacity = 0;
           if (dist <= 3.1 && player.isAlive()) {
-            player.receiveDamage(16, callbacks);
+            player.receiveDamage(7, callbacks);
           }
           callbacks?.audio?.playSwing?.(2, true);
         }
@@ -377,19 +378,39 @@ class Raider {
         this.rightArm.rotation.x = THREE.MathUtils.lerp(this.rightArm.rotation.x, -0.7, Math.min(1, dt * 18));
         if (this.stateTimer >= 0.28) {
           this.state = 'engage';
-          this.attackCooldown = 1.05;
+          this.attackCooldown = 1.85;
         }
       } else {
         this.telegraphMat.opacity = 0;
         this.rightArm.rotation.x = THREE.MathUtils.lerp(this.rightArm.rotation.x, 0.25, Math.min(1, dt * 8));
-        if (dist > 2.25) {
-          this.root.position.x += (toX / dist) * this.moveSpeed * dt;
-          this.root.position.z += (toZ / dist) * this.moveSpeed * dt;
+        if (!this.canMeleeEngage) {
+          const nx = toX / dist;
+          const nz = toZ / dist;
+          const sx = -nz * this.strafeDir;
+          const sz = nx * this.strafeDir;
+          let mx = sx * 0.65;
+          let mz = sz * 0.65;
+          if (dist > 6.4) {
+            mx += nx * 0.8;
+            mz += nz * 0.8;
+          } else if (dist < 4.8) {
+            mx -= nx * 0.7;
+            mz -= nz * 0.7;
+          }
+          const mLen = Math.hypot(mx, mz) || 1;
+          this.root.position.x += (mx / mLen) * this.moveSpeed * 0.68 * dt;
+          this.root.position.z += (mz / mLen) * this.moveSpeed * 0.68 * dt;
           moving = true;
-        }
-        if (dist <= 2.6 && this.attackCooldown <= 0 && player.isAlive()) {
-          this.state = 'windup';
-          this.stateTimer = 0;
+        } else {
+          if (dist > 2.25) {
+            this.root.position.x += (toX / dist) * this.moveSpeed * dt;
+            this.root.position.z += (toZ / dist) * this.moveSpeed * dt;
+            moving = true;
+          }
+          if (dist <= 2.6 && this.attackCooldown <= 0 && player.isAlive()) {
+            this.state = 'windup';
+            this.stateTimer = 0;
+          }
         }
       }
     }
@@ -538,6 +559,41 @@ export class EnemyManager {
   }
 
   update(dt, elapsed, player, callbacks) {
+    // Limit simultaneous melee attackers so rushers take turns engaging
+    let activeMelee = null;
+    for (const e of this.enemies) {
+      if (!e.isVoidKing && e.type === 'rusher' && e.isAlive()) {
+        e.canMeleeEngage = false;
+        if (!activeMelee && (e.state === 'windup' || e.state === 'strike')) {
+          activeMelee = e;
+        }
+      }
+    }
+    if (activeMelee) {
+      activeMelee.canMeleeEngage = true;
+    } else {
+      const bossClose =
+        this.voidKing &&
+        this.voidKing.isAlive() &&
+        Math.hypot(player.position.x - this.voidKing.position.x, player.position.z - this.voidKing.position.z) < 7.0;
+      if (!bossClose) {
+        let bestRusher = null;
+        let bestScore = Infinity;
+        for (const e of this.enemies) {
+          if (e.isVoidKing || e.type !== 'rusher' || !e.isAlive()) continue;
+          if (this.world.isOutsideZone(e.position)) continue;
+          const dist = Math.hypot(player.position.x - e.position.x, player.position.z - e.position.z);
+          if (dist > 36) continue;
+          const score = dist + Math.max(0, e.attackCooldown) * 3.5;
+          if (score < bestScore) {
+            bestScore = score;
+            bestRusher = e;
+          }
+        }
+        if (bestRusher) bestRusher.canMeleeEngage = true;
+      }
+    }
+
     // Update Raiders + Void King
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const e = this.enemies[i];
@@ -591,7 +647,7 @@ export class EnemyManager {
         const d = Math.hypot(player.position.x - b.pos.x, player.position.z - b.pos.z);
         const py = player.position.y + (player.isCrouching ? 0.85 : 1.15);
         if (d < 0.72 && Math.abs(b.pos.y - py) < 1.05) {
-          const res = player.receiveDamage(12, callbacks);
+          const res = player.receiveDamage(5, callbacks);
           if (res !== 'dodged') remove = true;
         }
       }

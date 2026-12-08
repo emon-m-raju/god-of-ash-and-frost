@@ -83,7 +83,7 @@ export class VoidKingBoss {
     this.isBoss = true;
     this.isVoidKing = true;
     this.isBrute = false;
-    this.dmgMult = (diff.dmg || 1) * (1 + ngPlusLevel * 0.25);
+    this.dmgMult = (diff.dmg || 1) * 0.65 * (1 + ngPlusLevel * 0.25);
 
     this.phase = 1;
     this.name = 'THE VOID KING · PHASE I';

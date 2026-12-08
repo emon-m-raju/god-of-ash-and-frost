@@ -261,6 +261,7 @@ export class Game {
     if (res.outcome === 'killed') {
       this.kills++;
       if (res.isHeadshot) this.headshots++;
+      this.player.healOnKill(25);
 
       const tag = res.isHeadshot ? ' • HEADSHOT' : ` • ${weaponLabel}`;
       this.pushKillFeed(`YOU eliminated ${enemy.name || 'Raider'}${tag}`, Boolean(res.isHeadshot));
@@ -673,8 +674,9 @@ export class Game {
       const channeling = this.player.medkitTimer > 0;
       this.dom.medkitChannel.classList.toggle('hidden', !channeling);
       if (channeling && this.dom.medkitFill) {
-        const pct = ((1.5 - this.player.medkitTimer) / 1.5) * 100;
-        this.dom.medkitFill.style.width = `${Math.min(100, pct)}%`;
+        const dur = this.player.medkitDuration || 0.8;
+        const pct = ((dur - this.player.medkitTimer) / dur) * 100;
+        this.dom.medkitFill.style.width = `${Math.max(0, Math.min(100, pct))}%`;
       }
     }
 
