@@ -88,13 +88,23 @@ const dom = {
 
 const game = new Game(dom);
 
+const stopDown = (el) => {
+  el?.addEventListener('pointerdown', (e) => e.stopPropagation());
+};
+
 // Start Match
-$('btn-start-match')?.addEventListener('click', () => game.startMatch());
+stopDown($('btn-start-match'));
+$('btn-start-match')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  game.startMatch();
+});
 
 // Hero Skin Selector (Title Screen & Settings Modal)
 const skinButtons = document.querySelectorAll('[data-skin]');
 skinButtons.forEach((btn) => {
-  btn.addEventListener('click', () => {
+  stopDown(btn);
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
     const id = btn.getAttribute('data-skin');
     game.setSkin(id);
     skinButtons.forEach((b) => b.classList.toggle('active', b.getAttribute('data-skin') === id));
@@ -102,35 +112,47 @@ skinButtons.forEach((btn) => {
 });
 
 // Top-Right Quick Controls: Upgrade Armory, GFX & Settings
+stopDown(dom.upgradeBtn);
 dom.upgradeBtn?.addEventListener('click', (e) => {
   e.stopPropagation();
   game.toggleUpgradeDrawer();
 });
+stopDown($('btn-close-upgrade'));
 $('btn-close-upgrade')?.addEventListener('click', (e) => {
   e.stopPropagation();
   game.toggleUpgradeDrawer(false);
 });
+stopDown(dom.gfxBtn);
 dom.gfxBtn?.addEventListener('click', (e) => {
   e.stopPropagation();
   game.setGraphicsFast(!game.fastMode);
 });
+stopDown(dom.settingsBtn);
 dom.settingsBtn?.addEventListener('click', (e) => {
   e.stopPropagation();
   game.togglePause(true);
 });
 
 // Live Armory Upgrade Cards
-dom.upgDamageBtn?.addEventListener('click', () => game.buyArmoryUpgrade('damage'));
-dom.upgVitalityBtn?.addEventListener('click', () => game.buyArmoryUpgrade('vitality'));
-dom.upgPounceBtn?.addEventListener('click', () => game.buyArmoryUpgrade('pounce'));
-dom.upgCritBtn?.addEventListener('click', () => game.buyArmoryUpgrade('crit'));
+stopDown(dom.upgDamageBtn);
+stopDown(dom.upgVitalityBtn);
+stopDown(dom.upgPounceBtn);
+stopDown(dom.upgCritBtn);
+dom.upgDamageBtn?.addEventListener('click', (e) => { e.stopPropagation(); game.buyArmoryUpgrade('damage'); });
+dom.upgVitalityBtn?.addEventListener('click', (e) => { e.stopPropagation(); game.buyArmoryUpgrade('vitality'); });
+dom.upgPounceBtn?.addEventListener('click', (e) => { e.stopPropagation(); game.buyArmoryUpgrade('pounce'); });
+dom.upgCritBtn?.addEventListener('click', (e) => { e.stopPropagation(); game.buyArmoryUpgrade('crit'); });
 
 // Pause / Settings Modal Buttons
-$('btn-resume')?.addEventListener('click', () => game.togglePause(false));
-$('btn-restart')?.addEventListener('click', () => game.startMatch());
+stopDown($('btn-resume'));
+stopDown($('btn-restart'));
+stopDown($('btn-mute'));
+$('btn-resume')?.addEventListener('click', (e) => { e.stopPropagation(); game.togglePause(false); });
+$('btn-restart')?.addEventListener('click', (e) => { e.stopPropagation(); game.startMatch(); });
 
 let muted = false;
 $('btn-mute')?.addEventListener('click', (e) => {
+  e.stopPropagation();
   muted = !muted;
   game.setMuted(muted);
   e.currentTarget.textContent = muted ? 'SOUND: OFF' : 'SOUND: ON';
@@ -144,6 +166,9 @@ $('sens-slider')?.addEventListener('input', (e) => {
 });
 
 // Defeat / Ending Restart Buttons
-$('btn-retry')?.addEventListener('click', () => game.startMatch());
-$('btn-ending-next')?.addEventListener('click', () => game.skipEndingScene());
-$('btn-end-replay')?.addEventListener('click', () => game.startMatch());
+stopDown($('btn-retry'));
+stopDown($('btn-ending-next'));
+stopDown($('btn-end-replay'));
+$('btn-retry')?.addEventListener('click', (e) => { e.stopPropagation(); game.startMatch(); });
+$('btn-ending-next')?.addEventListener('click', (e) => { e.stopPropagation(); game.skipEndingScene(); });
+$('btn-end-replay')?.addEventListener('click', (e) => { e.stopPropagation(); game.startMatch(); });

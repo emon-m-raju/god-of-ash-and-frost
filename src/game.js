@@ -277,6 +277,9 @@ export class Game {
   }
 
   startMatch() {
+    if (document.pointerLockElement) {
+      document.exitPointerLock?.();
+    }
     this.audio.unlock();
     this.audio.setBossDrums(false);
     this.controls.clearAimToggle();
@@ -657,7 +660,7 @@ export class Game {
     }
 
     // ---- PLAYING STATE ----
-    const raw = this.controls.sample();
+    const raw = this.controls.sample(rawDt);
     if (raw.pause) {
       if (this.upgradeDrawerOpen) {
         this.toggleUpgradeDrawer(false);
@@ -710,9 +713,19 @@ export class Game {
     const { point: aimPt, onEnemy } = this._computeAimTarget();
     this.crosshairOnTarget = onEnemy;
 
-    // One-tap Execute Finisher
-    if (raw.execute && this.executeTarget) {
-      this._performExecute(this.executeTarget);
+    // One-tap Finisher / Execute
+    if (raw.execute) {
+      if (this.executeTarget) {
+        this._performExecute(this.executeTarget);
+      } else if (this.autoTarget) {
+        this.vfx.spawnCallout(
+          this.autoTarget.position.clone().add(new THREE.Vector3(0, 2.2, 0)),
+          'WEAKEN FOE TO FINISH!',
+          'callout-gold',
+          0.7
+        );
+        raw.attack = true;
+      }
     }
 
     const callbacks = {
@@ -1032,7 +1045,7 @@ export class Game {
       this.dom.pounceCd.classList.toggle('hidden', cd <= 0.05);
       if (cd > 0.05) this.dom.pounceCd.textContent = cd.toFixed(1);
     }
-    this.dom.controls.btnExecute?.classList.toggle('hidden', !this.executeTarget);
+    this.dom.controls.btnExecute?.classList.toggle('ready', Boolean(this.executeTarget));
 
     // 3 Weapon Slot Cards
     const slot = this.player.activeSlot;

@@ -1,11 +1,13 @@
 /**
- * Ultra-Easy Smart Hybrid Controls (Mobile Touch + PC/Laptop Mouse & Keyboard):
- *  - PC / Laptop:
- *    WASD / Arrows Move · Shift Sprint · LMB / J Auto-Target Attack · RMB / F Heavy Cleave ·
- *    Q / 1 Shadow Pounce · R / 2 Quick Shot · Space Dodge Flip · E Execute · H / 3 Medkit ·
- *    Z / X / C / Tab Switch Weapons · U / B Upgrade Armory · Mouse Drag Camera Look
+ * Free-Cursor Smart Hybrid Controls (Desktop Mouse + Keyboard & Mobile Multi-Touch):
+ *  - Desktop / Laptop:
+ *    Mouse cursor stays visible and free at all times (never uses Pointer Lock).
+ *    Click any on-screen Fight Button directly OR use keyboard hotkeys:
+ *    WASD / Arrows Move · Shift Sprint · Right-Click Drag or Q / E Rotate Camera ·
+ *    Canvas LMB / J Attack · F Heavy Cleave · 1 / V Shadow Pounce · 2 / R Quick Shot ·
+ *    Space / Alt Dodge Flip · G / 4 Finisher · H / 3 Medkit · Z / X / C / Tab Weapons · U / B Armory
  *  - Mobile Multi-Touch:
- *    Left Thumb Virtual Joystick (Push Up = Auto-Sprint) · Right Thumb Camera Drag & Large Auto-Target Buttons
+ *    Left Thumb Virtual Joystick (Push Up = Auto-Sprint) · Right Thumb Camera Drag & Fight Buttons
  */
 export class Controls {
   constructor(canvas, ui = {}) {
@@ -19,11 +21,12 @@ export class Controls {
     this.autoSprint = false;
 
     this.attackHeld = false;
+    this.canvasAttackHeld = false;
     this.quickShotHeld = false;
 
     this.lookDeltaX = 0;
     this.lookDeltaY = 0;
-    this.draggingMouse = false;
+    this.rightDragging = false;
     this.lastMouseX = 0;
     this.lastMouseY = 0;
     this.sensitivity = 1.0;
@@ -65,8 +68,8 @@ export class Controls {
   _bindKeyboard() {
     window.addEventListener('keydown', (e) => {
       const noRepeat = [
-        'Space', 'KeyJ', 'KeyF', 'KeyQ', 'KeyR', 'KeyE', 'KeyH',
-        'Digit1', 'Digit2', 'Digit3', 'KeyZ', 'KeyX', 'KeyC',
+        'Space', 'KeyJ', 'KeyF', 'KeyV', 'KeyR', 'KeyG', 'KeyH',
+        'Digit1', 'Digit2', 'Digit3', 'Digit4', 'KeyZ', 'KeyX', 'KeyC',
         'Tab', 'KeyU', 'KeyB', 'Escape'
       ];
       if (e.repeat && noRepeat.includes(e.code)) return;
@@ -76,7 +79,7 @@ export class Controls {
         this.actions.attackTap = true;
       } else if (e.code === 'KeyF') {
         this.actions.heavy = true;
-      } else if (e.code === 'KeyQ' || e.code === 'Digit1') {
+      } else if (e.code === 'Digit1' || e.code === 'KeyV') {
         e.preventDefault();
         this.actions.pounce = true;
       } else if (e.code === 'KeyR' || e.code === 'Digit2') {
@@ -84,7 +87,7 @@ export class Controls {
       } else if (e.code === 'Space' || e.code === 'AltLeft' || e.code === 'AltRight') {
         e.preventDefault();
         this.actions.dodge = true;
-      } else if (e.code === 'KeyE') {
+      } else if (e.code === 'KeyG' || e.code === 'Digit4') {
         this.actions.execute = true;
       } else if (e.code === 'KeyH' || e.code === 'Digit3') {
         this.actions.medkit = true;
@@ -111,52 +114,56 @@ export class Controls {
     window.addEventListener('blur', () => {
       this.keys.clear();
       this.attackHeld = false;
+      this.canvasAttackHeld = false;
       this.quickShotHeld = false;
-      this.draggingMouse = false;
+      this.rightDragging = false;
+      document.body.classList.remove('camera-dragging');
     });
   }
 
   _bindMouse() {
-    this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    window.addEventListener('contextmenu', (e) => {
+      if (this.canvas && (e.target === this.canvas || this.rightDragging || e.target?.closest?.('#game-container'))) {
+        e.preventDefault();
+      }
+    });
 
-    this.canvas.addEventListener('mousedown', (e) => {
-      if (e.button === 0) {
-        this.attackHeld = true;
+    this.canvas.addEventListener('pointerdown', (e) => {
+      if (e.pointerType !== 'mouse') return;
+      if (e.button === 2 || e.button === 1) {
+        e.preventDefault();
+        this.rightDragging = true;
+        this.lastMouseX = e.clientX;
+        this.lastMouseY = e.clientY;
+        document.body.classList.add('camera-dragging');
+      } else if (e.button === 0) {
+        this.canvasAttackHeld = true;
         this.actions.attackTap = true;
-        this.draggingMouse = true;
-        this.lastMouseX = e.clientX;
-        this.lastMouseY = e.clientY;
-      } else if (e.button === 2) {
-        this.actions.heavy = true;
-        this.draggingMouse = true;
-        this.lastMouseX = e.clientX;
-        this.lastMouseY = e.clientY;
-      } else if (e.button === 1) {
-        this.draggingMouse = true;
-        this.lastMouseX = e.clientX;
-        this.lastMouseY = e.clientY;
       }
     });
 
-    window.addEventListener('mouseup', (e) => {
+    window.addEventListener('pointermove', (e) => {
+      if (!this.rightDragging || e.pointerType !== 'mouse') return;
+      const dx = e.clientX - this.lastMouseX;
+      const dy = e.clientY - this.lastMouseY;
+      this.lastMouseX = e.clientX;
+      this.lastMouseY = e.clientY;
+      this.lookDeltaX += dx * 0.0046 * this.sensitivity;
+      this.lookDeltaY += dy * 0.0038 * this.sensitivity;
+    });
+
+    const endMouse = (e) => {
+      if (e.pointerType && e.pointerType !== 'mouse') return;
       if (e.button === 0) {
-        this.attackHeld = false;
+        this.canvasAttackHeld = false;
       }
-      if (e.button === 0 || e.button === 1 || e.button === 2) {
-        this.draggingMouse = false;
+      if (e.button === 2 || e.button === 1 || e.buttons === 0) {
+        this.rightDragging = false;
+        document.body.classList.remove('camera-dragging');
       }
-    });
-
-    window.addEventListener('mousemove', (e) => {
-      if (this.draggingMouse) {
-        const dx = e.clientX - this.lastMouseX;
-        const dy = e.clientY - this.lastMouseY;
-        this.lastMouseX = e.clientX;
-        this.lastMouseY = e.clientY;
-        this.lookDeltaX += dx * 0.0044 * this.sensitivity;
-        this.lookDeltaY += dy * 0.0036 * this.sensitivity;
-      }
-    });
+    };
+    window.addEventListener('pointerup', endMouse);
+    window.addEventListener('pointercancel', endMouse);
   }
 
   _bindTouchCamera() {
@@ -270,44 +277,69 @@ export class Controls {
     zone.addEventListener('touchcancel', releaseStick, { passive: true });
   }
 
-  _bindHoldButton(el, onDown, onUp) {
+  _bindHoldButton(el, onDown, onUp, onTapFallback) {
     if (!el) return;
+    let lastDownAt = 0;
     const press = (e) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
       e.preventDefault();
       e.stopPropagation();
+      lastDownAt = performance.now();
       el.classList.add('pressed');
+      try {
+        el.setPointerCapture?.(e.pointerId);
+      } catch {
+        // Ignore if pointer capture is unavailable
+      }
       onDown();
     };
     const release = (e) => {
-      e.preventDefault();
       e.stopPropagation();
-      el.classList.remove('pressed');
-      onUp();
-    };
-    el.addEventListener('touchstart', press, { passive: false });
-    el.addEventListener('touchend', release, { passive: false });
-    el.addEventListener('touchcancel', release, { passive: false });
-    el.addEventListener('mousedown', press);
-    el.addEventListener('mouseup', release);
-    el.addEventListener('mouseleave', () => {
       if (el.classList.contains('pressed')) {
         el.classList.remove('pressed');
         onUp();
+      }
+    };
+    el.addEventListener('pointerdown', press);
+    el.addEventListener('pointerup', release);
+    el.addEventListener('pointercancel', release);
+    el.addEventListener('lostpointercapture', release);
+    el.addEventListener('mousedown', (e) => e.stopPropagation());
+    el.addEventListener('mouseup', (e) => e.stopPropagation());
+    el.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (performance.now() - lastDownAt > 350) {
+        onTapFallback?.();
       }
     });
   }
 
   _bindTapButton(el, onTap) {
     if (!el) return;
-    const tap = (e) => {
+    let lastTapAt = 0;
+    const triggerVisual = () => {
+      el.classList.add('pressed');
+      setTimeout(() => el.classList.remove('pressed'), 120);
+    };
+    el.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
       e.preventDefault();
       e.stopPropagation();
-      el.classList.add('pressed');
+      lastTapAt = performance.now();
+      triggerVisual();
       onTap();
-      setTimeout(() => el.classList.remove('pressed'), 110);
-    };
-    el.addEventListener('touchstart', tap, { passive: false });
-    el.addEventListener('mousedown', tap);
+    });
+    el.addEventListener('pointerup', (e) => e.stopPropagation());
+    el.addEventListener('mousedown', (e) => e.stopPropagation());
+    el.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (performance.now() - lastTapAt > 350) {
+        triggerVisual();
+        onTap();
+      }
+    });
   }
 
   _bindButtons() {
@@ -319,6 +351,9 @@ export class Controls {
       },
       () => {
         this.attackHeld = false;
+      },
+      () => {
+        this.actions.attackTap = true;
       }
     );
 
@@ -330,6 +365,9 @@ export class Controls {
       },
       () => {
         this.quickShotHeld = false;
+      },
+      () => {
+        this.actions.quickShotTap = true;
       }
     );
 
@@ -344,13 +382,21 @@ export class Controls {
     this._bindTapButton(this.ui.slot3, () => { this.actions.slot = 3; });
   }
 
-  sample() {
+  sample(dt = 1 / 60) {
     let kx = 0;
     let ky = 0;
     if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) kx -= 1;
     if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) kx += 1;
     if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) ky += 1;
     if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) ky -= 1;
+
+    // Q / E Smooth Desktop Camera Rotation
+    if (this.keys.has('KeyQ')) {
+      this.lookDeltaX -= 2.2 * this.sensitivity * dt;
+    }
+    if (this.keys.has('KeyE')) {
+      this.lookDeltaX += 2.2 * this.sensitivity * dt;
+    }
 
     const useJoy = Math.hypot(this.joyX, this.joyY) > 0.05;
     this.moveX = useJoy ? this.joyX : kx;
@@ -369,7 +415,7 @@ export class Controls {
       moveX: this.moveX,
       moveY: this.moveY,
       sprint: this.sprint,
-      attack: this.attackHeld || this.actions.attackTap || this.keys.has('KeyJ'),
+      attack: this.attackHeld || this.canvasAttackHeld || this.actions.attackTap || this.keys.has('KeyJ'),
       heavy: this.actions.heavy,
       pounce: this.actions.pounce,
       quickShot: this.quickShotHeld || this.actions.quickShotTap || this.keys.has('KeyR') || this.keys.has('Digit2'),
@@ -402,6 +448,9 @@ export class Controls {
 
   clearAimToggle() {
     this.attackHeld = false;
+    this.canvasAttackHeld = false;
     this.quickShotHeld = false;
+    this.rightDragging = false;
+    document.body.classList.remove('camera-dragging');
   }
 }
