@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { ShadowPantherCompanion } from './companion.js';
 
 const _fwd = new THREE.Vector3();
 const _right = new THREE.Vector3();
@@ -257,7 +258,7 @@ export class Player {
 
     this.skinId = 'spartan';
     this._buildWarriorModel();
-    this._buildSpectralPanther();
+    this.companion = new ShadowPantherCompanion(scene, vfx, audio);
 
     // Thrown Leviathan Axe world projectile
     this.worldAxe = buildAxeMesh(1.1);
@@ -545,6 +546,18 @@ export class Player {
     this.cleaverTassel = cleaverData.tassel;
     this.cleaverMesh.position.set(0, -0.55, -0.05);
     this.cleaverMesh.rotation.x = -Math.PI * 0.45;
+    this.cleaverAuraMat = new THREE.MeshBasicMaterial({
+      color: 0xffd24a,
+      transparent: true,
+      opacity: 0.42,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    });
+    this.cleaverAura = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.96, 0.28), this.cleaverAuraMat);
+    this.cleaverAura.position.set(0, 0.66, -0.08);
+    this.cleaverAura.rotation.x = -0.11;
+    this.cleaverAura.visible = false;
+    this.cleaverMesh.add(this.cleaverAura);
     this.rightArm.add(this.cleaverMesh);
 
     this.crossbowMesh = buildWristCrossbowMesh();
@@ -637,80 +650,6 @@ export class Player {
     this.clothPhase = 0;
   }
 
-  _buildSpectralPanther() {
-    this.pantherGroup = new THREE.Group();
-    this.pantherGroup.visible = false;
-    this.scene.add(this.pantherGroup);
-
-    const shadowMat = new THREE.MeshBasicMaterial({
-      color: 0x3b187a,
-      transparent: true,
-      opacity: 0.72
-    });
-    const cyanShellMat = new THREE.MeshBasicMaterial({
-      color: 0x28f5ff,
-      transparent: true,
-      opacity: 0.78,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false
-    });
-    const eyeMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
-
-    const body = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.5, 1.45), shadowMat);
-    body.position.set(0, 0.78, 0);
-    this.pantherGroup.add(body);
-
-    const shell = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.6, 1.56), cyanShellMat);
-    shell.position.set(0, 0.78, 0);
-    this.pantherGroup.add(shell);
-
-    const head = new THREE.Mesh(new THREE.DodecahedronGeometry(0.28, 0), cyanShellMat);
-    head.scale.set(0.95, 0.85, 1.25);
-    head.position.set(0, 0.96, -0.84);
-    this.pantherGroup.add(head);
-
-    for (const side of [-1, 1]) {
-      const ear = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.22, 4), cyanShellMat);
-      ear.position.set(side * 0.14, 1.2, -0.76);
-      ear.rotation.z = side * -0.22;
-      this.pantherGroup.add(ear);
-
-      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.036, 6, 6), eyeMat);
-      eye.position.set(side * 0.11, 1.0, -1.04);
-      this.pantherGroup.add(eye);
-    }
-
-    this.pantherLegs = [];
-    const legOffsets = [
-      [-0.22, 0.52, -0.52],
-      [0.22, 0.52, -0.52],
-      [-0.22, 0.52, 0.52],
-      [0.22, 0.52, 0.52]
-    ];
-    for (const [lx, ly, lz] of legOffsets) {
-      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.56, 0.16), cyanShellMat);
-      leg.position.set(lx, ly, lz);
-      this.pantherGroup.add(leg);
-      this.pantherLegs.push(leg);
-    }
-
-    this.pantherTail = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.09, 0.82), cyanShellMat);
-    this.pantherTail.position.set(0, 0.94, 0.98);
-    this.pantherTail.rotation.x = 0.42;
-    this.pantherGroup.add(this.pantherTail);
-
-    this.pantherState = {
-      active: false,
-      timer: 0,
-      duration: 0.3,
-      linger: 0.35,
-      startPos: new THREE.Vector3(),
-      endPos: new THREE.Vector3(),
-      target: null,
-      hitDone: false
-    };
-  }
-
   setSkin(skinId) {
     const s = HERO_SKINS[skinId] || HERO_SKINS.spartan;
     this.skinId = s.id;
@@ -752,11 +691,26 @@ export class Player {
   }
 
   rollDamage(baseDmg) {
-    const isCrit = Math.random() < this.critChance;
+    const bonusCrit = this.furyTimer > 0 ? 0.18 : 0;
+    const isCrit = Math.random() < Math.min(0.9, this.critChance + bonusCrit);
     return {
       dmg: Math.round(baseDmg * (isCrit ? 1.85 : 1.0)),
       isCrit
     };
+  }
+
+  activateOvercharge(duration = 20) {
+    this.overchargeTimer = Math.max(this.overchargeTimer, duration);
+  }
+
+  activateTotemBuff(kind, duration = 25) {
+    if (kind === 'swiftness') this.swiftnessTimer = Math.max(this.swiftnessTimer, duration);
+    else if (kind === 'fury') this.furyTimer = Math.max(this.furyTimer, duration);
+    else if (kind === 'vitality') this.vitalityBuffTimer = Math.max(this.vitalityBuffTimer, duration);
+  }
+
+  get counterReady() {
+    return this.counterTimer > 0;
   }
 
   reset() {
@@ -801,10 +755,17 @@ export class Player {
     this.shadowDashTimer = 0;
     this.shadowDashDir = new THREE.Vector3();
 
-    // Skill Cooldowns
+    // Skill Cooldowns & Active Combat Buffs
     this.heavyCooldown = 0;
     this.heavyMaxCooldown = 1.4;
     this.pounceCooldown = 0;
+    this.counterTimer = 0;
+    this.overchargeTimer = 0;
+    this.swiftnessTimer = 0;
+    this.furyTimer = 0;
+    this.vitalityBuffTimer = 0;
+    this.regenTick = 0;
+    this.stepSign = 1;
 
     // 3 Weapon Slots: 1='cleaver' (default), 2='axe', 3='blades'
     this.activeSlot = 1;
@@ -830,11 +791,9 @@ export class Player {
     this.axeHitSet = new Set();
     this.worldAxe.visible = false;
     this.recallLine.visible = false;
+    this.cleaverAura.visible = false;
 
-    if (this.pantherState) {
-      this.pantherState.active = false;
-      this.pantherGroup.visible = false;
-    }
+    this.companion?.reset(this.root.position);
 
     this._clearBolts();
     this.walkPhase = 0;
@@ -1016,18 +975,7 @@ export class Player {
     const endPos = new THREE.Vector3(endX, 0, endZ);
     world.resolveObstacles(endPos, 0.65);
 
-    this.pantherState.active = true;
-    this.pantherState.timer = 0;
-    this.pantherState.duration = 0.28;
-    this.pantherState.linger = 0.34;
-    this.pantherState.startPos.copy(this.root.position);
-    this.pantherState.endPos.copy(endPos);
-    this.pantherState.target = target || null;
-    this.pantherState.hitDone = false;
-
-    this.pantherGroup.visible = true;
-    this.pantherGroup.position.copy(this.root.position);
-    this.pantherGroup.rotation.y = this.yaw;
+    this.companion?.triggerFrenzy(target, endPos, this.yaw);
 
     // Hero performs simultaneous shadow-dash slash
     this.shadowDashTimer = 0.24;
@@ -1044,11 +992,43 @@ export class Player {
     return true;
   }
 
-  receiveDamage(rawDmg, callbacks) {
-    if (!this.isAlive() || this.invulnTimer > 0 || this.damageCooldown > 0) return false;
-    let dmg = rawDmg;
+  _hasIncomingThreat(enemies, enemyManager) {
+    const px = this.root.position.x;
+    const pz = this.root.position.z;
+    for (const e of enemies) {
+      if (!e.isAlive()) continue;
+      const d = Math.hypot(e.position.x - px, e.position.z - pz);
+      if (e.isWindingUp?.() && (d <= 6.2 || ((e.type === 'marksman' || e.isVoidKing || e.isRegionBoss) && d <= 28))) {
+        return true;
+      }
+      if (e.isVoidKing) {
+        for (const p of e.projectiles || []) {
+          if (Math.hypot(p.pos.x - px, p.pos.z - pz) <= 5.5) return true;
+        }
+        for (const m of e.meteors || []) {
+          if (Math.hypot(m.pos.x - px, m.pos.z - pz) <= 4.5) return true;
+        }
+      }
+    }
+    for (const b of enemyManager?.enemyBolts || []) {
+      if (Math.hypot(b.pos.x - px, b.pos.z - pz) <= 5.5) return true;
+    }
+    return false;
+  }
+
+  receiveDamage(rawDmg, callbacks, sourcePos = null) {
+    if (!this.isAlive()) return false;
+    if (this.dodgeTimer > 0.04) {
+      if (this.counterTimer <= 0) {
+        this.counterTimer = 3.2;
+        callbacks?.onPerfectDodge?.();
+      }
+      return 'dodged';
+    }
+    if (this.invulnTimer > 0 || this.damageCooldown > 0) return false;
+    let dmg = this.vitalityBuffTimer > 0 ? Math.round(rawDmg * 0.85) : rawDmg;
     if (this.armor > 0) {
-      const absorbed = Math.min(this.armor, Math.round(rawDmg * 0.55));
+      const absorbed = Math.min(this.armor, Math.round(dmg * 0.55));
       this.armor -= absorbed;
       dmg -= absorbed;
     }
@@ -1056,7 +1036,7 @@ export class Player {
     this.damageCooldown = 0.8;
     this.audio.playPlayerHurt();
     this.vfx.spawnBurst(this.root.position.clone().add(new THREE.Vector3(0, 1.2, 0)), 8, 'crimson', 5.5);
-    callbacks?.onPlayerHurt?.(dmg);
+    callbacks?.onPlayerHurt?.(dmg, sourcePos);
     return true;
   }
 
@@ -1086,7 +1066,8 @@ export class Player {
   }
 
   _fireQuickBolt(cameraYaw, aimTargetPoint, autoShotTarget) {
-    this.fireCooldown = 0.25;
+    const spdMul = this.overchargeTimer > 0 ? 1.5 : 1.0;
+    this.fireCooldown = 0.25 / spdMul;
 
     let targetPos = aimTargetPoint;
     let lockTarget = null;
@@ -1126,7 +1107,8 @@ export class Player {
     grp.lookAt(muzzle.clone().add(dir));
     this.scene.add(grp);
 
-    const baseDmg = 52 * this.dmgMult * (1 + (this.weaponTier - 1) * 0.2);
+    const buffDmgMul = (this.overchargeTimer > 0 ? 1.25 : 1.0) * (this.furyTimer > 0 ? 1.35 : 1.0);
+    const baseDmg = 52 * this.dmgMult * buffDmgMul * (1 + (this.weaponTier - 1) * 0.2);
     const { dmg, isCrit } = this.rollDamage(baseDmg);
     this.bolts.push({
       mesh: grp,
@@ -1142,14 +1124,11 @@ export class Player {
     return true;
   }
 
-  update(dt, input, cameraYaw, aimTargetPoint, world, enemies, callbacks, autoTarget = null, autoShotTarget = null) {
+  update(dt, input, cameraYaw, aimTargetPoint, world, enemies, callbacks, autoTarget = null, autoShotTarget = null, elapsed = 0, enemyManager = null) {
     const events = { firedBolt: false, meleeHit: null, axeCaught: false, hitStop: 0 };
     if (!this.isAlive()) {
       this.visual.rotation.x = THREE.MathUtils.lerp(this.visual.rotation.x, Math.PI * 0.46, dt * 8);
-      if (this.pantherState.active) {
-        this.pantherState.active = false;
-        this.pantherGroup.visible = false;
-      }
+      this.companion?.update(dt, elapsed, this, world, enemies, callbacks);
       return events;
     }
 
@@ -1160,9 +1139,33 @@ export class Player {
     if (this.meleeResetTimer > 0) this.meleeResetTimer -= dt;
     if (this.heavyCooldown > 0) this.heavyCooldown = Math.max(0, this.heavyCooldown - dt);
     if (this.pounceCooldown > 0) this.pounceCooldown = Math.max(0, this.pounceCooldown - dt);
+    if (this.counterTimer > 0) this.counterTimer = Math.max(0, this.counterTimer - dt);
+    if (this.overchargeTimer > 0) this.overchargeTimer = Math.max(0, this.overchargeTimer - dt);
+    if (this.swiftnessTimer > 0) this.swiftnessTimer = Math.max(0, this.swiftnessTimer - dt);
+    if (this.furyTimer > 0) this.furyTimer = Math.max(0, this.furyTimer - dt);
+    if (this.vitalityBuffTimer > 0) {
+      this.vitalityBuffTimer = Math.max(0, this.vitalityBuffTimer - dt);
+      this.regenTick += dt;
+      if (this.regenTick >= 1.0) {
+        this.regenTick -= 1.0;
+        this.hp = Math.min(this.maxHp, this.hp + 8);
+      }
+    } else {
+      this.regenTick = 0;
+    }
 
-    // Update Spectral Panther Pounce
-    const pantherHitStop = this._updatePanther(dt, enemies, callbacks);
+    // Glowing Cyan-Gold Mythic Overcharge Blade Aura
+    const hasAura = this.overchargeTimer > 0;
+    this.cleaverAura.visible = hasAura && this.activeSlot === 1;
+    if (hasAura) {
+      this.cleaverAuraMat.opacity = 0.34 + Math.sin(elapsed * 14) * 0.14;
+      if (Math.random() < 0.35) {
+        this.vfx.spawnBurst(this.root.position.clone().add(new THREE.Vector3(0, 1.35, 0)), 1, 'gold', 2.8, 2);
+      }
+    }
+
+    // Update Active Shadow Panther Companion AI & Frenzy
+    const pantherHitStop = this.companion?.update(dt, elapsed, this, world, enemies, callbacks) || 0;
     if (pantherHitStop > 0) events.hitStop = Math.max(events.hitStop, pantherHitStop);
 
     // Movement vector relative to camera
@@ -1183,17 +1186,25 @@ export class Player {
       }
     }
 
-    // Dodge / Acrobatic Flip
+    // Dodge / Acrobatic Flip (+ Perfect Dodge Counter-Slash Detection!)
     if (input.dodge && this.dodgeCooldown <= 0 && this.dodgeTimer <= 0) {
+      const swiftCd = this.swiftnessTimer > 0 ? 0.75 : 1.0;
       this.dodgeTimer = 0.34;
       this.flipTimer = 0.34;
-      this.dodgeCooldown = 0.55;
+      this.dodgeCooldown = 0.55 * swiftCd;
       this.invulnTimer = Math.max(this.invulnTimer, 0.42);
       this.crouching = false;
       this.dodgeDir.copy(hasMove ? _move : _fwd);
       this.yaw = Math.atan2(-this.dodgeDir.x, -this.dodgeDir.z);
       this.audio.playDodge();
       this.vfx.spawnBurst(this.root.position.clone().add(new THREE.Vector3(0, 0.8, 0)), 10, 'cyan', 5.0);
+
+      if (this._hasIncomingThreat(enemies, enemyManager)) {
+        this.counterTimer = 3.2;
+        this.vfx.spawnRing(this.root.position, { color: 0xffd24a, startScale: 0.4, endScale: 3.4, duration: 0.35 });
+        this.vfx.spawnCallout(this.root.position.clone().add(new THREE.Vector3(0, 2.3, 0)), '⚡ PERFECT DODGE · COUNTER!', 'callout-parry', 1.15);
+        callbacks?.onPerfectDodge?.();
+      }
     }
 
     // Jump
@@ -1232,7 +1243,8 @@ export class Player {
         this.root.position.addScaledVector(this.lungeDir, this.lungeSpeed * dt);
       }
     } else if (hasMove) {
-      const spd = this.isSprinting ? 10.6 : this.crouching ? 4.8 : 8.2;
+      const swiftMul = this.swiftnessTimer > 0 ? 1.28 : 1.0;
+      const spd = (this.isSprinting ? 10.6 : this.crouching ? 4.8 : 8.2) * swiftMul;
       this.root.position.addScaledVector(_move, spd * dt);
       const faceTarget = this.meleeTimer > 0 || input.quickShot;
       if (!faceTarget) {
@@ -1263,15 +1275,29 @@ export class Player {
       events.firedBolt = this._fireQuickBolt(cameraYaw, aimTargetPoint, autoShotTarget || autoTarget);
     }
 
+    const atkSpeedMul = this.overchargeTimer > 0 ? 1.5 : 1.0;
+
     // 3. Heavy Cleave (Spinning Guard-Breaker AoE)
     if (input.heavy && this.heavyCooldown <= 0 && this.dodgeTimer <= 0) {
-      this.heavyCooldown = this.heavyMaxCooldown;
+      this.heavyCooldown = this.heavyMaxCooldown / atkSpeedMul;
       this._faceAndLunge(autoTarget, cameraYaw, 2.2);
       this.meleeKind = 'heavy';
       this.meleeStep = 4;
-      this.meleeDuration = 0.4;
-      this.meleeTimer = 0.4;
+      this.meleeDuration = 0.4 / atkSpeedMul;
+      this.meleeTimer = this.meleeDuration;
       this.meleeHitFired = false;
+      this.audio.playSwing(3, true);
+    } else if (input.attack && this.counterTimer > 0 && this.dodgeTimer <= 0) {
+      // Perfect Dodge Critical Counter-Cleave!
+      this.counterTimer = 0;
+      this._faceAndLunge(autoTarget, cameraYaw, 4.5);
+      this.meleeKind = 'counter';
+      this.meleeStep = 4;
+      this.meleeDuration = 0.28 / atkSpeedMul;
+      this.meleeTimer = this.meleeDuration;
+      this.meleeHitFired = false;
+      this.invulnTimer = Math.max(this.invulnTimer, 0.35);
+      this.audio.playBladeClang?.();
       this.audio.playSwing(3, true);
     } else if (input.attack && this.meleeTimer <= 0 && this.dodgeTimer <= 0) {
       // 4. Primary Agile Combo Attack (Auto-Face + Magnetic Lunge)
@@ -1285,7 +1311,8 @@ export class Player {
         const maxSteps = this.activeSlot === 2 ? 3 : 4;
         this.meleeKind = 'light';
         this.meleeStep = this.meleeResetTimer > 0 ? (this.meleeStep % maxSteps) + 1 : 1;
-        this.meleeDuration = this.activeSlot === 2 ? 0.32 : this.meleeStep === 4 ? 0.3 : 0.22;
+        const baseDur = this.activeSlot === 2 ? 0.32 : this.meleeStep === 4 ? 0.3 : 0.22;
+        this.meleeDuration = baseDur / atkSpeedMul;
         this.meleeTimer = this.meleeDuration;
         this.meleeHitFired = false;
         this.meleeResetTimer = 0.85;
@@ -1298,11 +1325,30 @@ export class Player {
       this.meleeTimer -= dt;
       if (!this.meleeHitFired && this.meleeTimer <= this.meleeDuration * 0.62) {
         this.meleeHitFired = true;
-        const tierMul = this.dmgMult * (1 + (this.weaponTier - 1) * 0.2);
+        const buffDmgMul = (this.overchargeTimer > 0 ? 1.25 : 1.0) * (this.furyTimer > 0 ? 1.35 : 1.0);
+        const tierMul = this.dmgMult * buffDmgMul * (1 + (this.weaponTier - 1) * 0.2);
         const fwdX = -Math.sin(this.yaw);
         const fwdZ = -Math.cos(this.yaw);
 
-        if (this.meleeKind === 'heavy') {
+        if (this.meleeKind === 'counter') {
+          this.vfx.spawnSlashArc(this.root.position, this.yaw, 0.16, 0xffd24a, 2.05, false);
+          this.vfx.spawnSlashArc(this.root.position, this.yaw, -0.2, 0x28f5ff, 2.05, true);
+          this.vfx.spawnRing(this.root.position, { color: 0xffd24a, startScale: 0.6, endScale: 4.8, duration: 0.36 });
+          this.vfx.spawnCallout(this.root.position.clone().add(new THREE.Vector3(0, 2.35, 0)), 'COUNTER-CLEAVE!', 'callout-parry', 0.9);
+          events.meleeHit = {
+            dmg: Math.round(135 * tierMul * 1.65),
+            isCrit: true,
+            isCounter: true,
+            range: 5.0,
+            arcDot: -1.0,
+            heavy: true,
+            breaksGuard: true,
+            knockdown: true,
+            hitStop: 0.045,
+            fwdX,
+            fwdZ
+          };
+        } else if (this.meleeKind === 'heavy') {
           this.vfx.spawnSlashArc(this.root.position, this.yaw, 0.14, 0x28f5ff, 1.85, false);
           this.vfx.spawnSlashArc(this.root.position, this.yaw, -0.18, 0xff2e4c, 1.85, true);
           this.vfx.spawnRing(this.root.position, { color: 0x28f5ff, startScale: 0.6, endScale: 4.4, duration: 0.32 });
@@ -1325,7 +1371,7 @@ export class Player {
           const table = isSlot1 ? [48, 52, 58, 76] : isBlades ? [46, 48, 52, 68] : [70, 76, 94];
           const base = table[Math.min(table.length - 1, Math.max(0, this.meleeStep - 1))];
           const isFinisherStep = this.meleeStep === (isSlot1 || isBlades ? 4 : 3);
-          const color = this.meleeStep % 2 === 0 ? 0xff2e4c : 0x28f5ff;
+          const color = this.overchargeTimer > 0 ? 0xffd24a : this.meleeStep % 2 === 0 ? 0xff2e4c : 0x28f5ff;
 
           this.vfx.spawnSlashArc(
             this.root.position,
@@ -1362,58 +1408,6 @@ export class Player {
     return events;
   }
 
-  _updatePanther(dt, enemies, callbacks) {
-    const ps = this.pantherState;
-    if (!ps.active) return 0;
-    ps.timer += dt;
-    let hitStop = 0;
-
-    if (ps.timer <= ps.duration) {
-      const t = ps.timer / ps.duration;
-      this.pantherGroup.position.lerpVectors(ps.startPos, ps.endPos, t);
-      this.pantherGroup.position.y = Math.sin(t * Math.PI) * 1.35;
-      this.pantherGroup.rotation.x = Math.cos(t * Math.PI) * 0.26;
-      const stride = Math.sin(t * Math.PI * 3) * 0.65;
-      this.pantherLegs[0].rotation.x = stride;
-      this.pantherLegs[1].rotation.x = stride * 0.8;
-      this.pantherLegs[2].rotation.x = -stride;
-      this.pantherLegs[3].rotation.x = -stride * 0.8;
-      if (Math.random() < 0.75) {
-        this.vfx.spawnBurst(this.pantherGroup.position.clone().add(new THREE.Vector3(0, 0.7, 0)), 2, 'cyan', 4.0, 4);
-      }
-    } else {
-      this.pantherGroup.position.copy(ps.endPos);
-      this.pantherGroup.position.y = 0;
-      this.pantherGroup.rotation.x = 0;
-
-      if (!ps.hitDone) {
-        ps.hitDone = true;
-        this.vfx.spawnRing(ps.endPos, { color: 0x28f5ff, startScale: 0.5, endScale: 4.4, duration: 0.36 });
-        this.vfx.spawnRing(ps.endPos, { color: 0x9b24ff, startScale: 0.4, endScale: 3.4, duration: 0.3 });
-        this.vfx.spawnBurst(ps.endPos.clone().add(new THREE.Vector3(0, 1.0, 0)), 20, 'cyan', 8.5);
-        this.vfx.spawnBurst(ps.endPos.clone().add(new THREE.Vector3(0, 1.0, 0)), 14, 'shadow', 7.5);
-        this.audio.playHeavySlam();
-
-        const baseDmg = 135 * this.dmgMult * this.pounceDmgMult * (1 + (this.weaponTier - 1) * 0.2);
-        for (const e of enemies) {
-          if (!e.isAlive()) continue;
-          const dist = Math.hypot(e.position.x - ps.endPos.x, e.position.z - ps.endPos.z);
-          if (dist <= 3.9 + (e.radius || 0.6)) {
-            const { dmg, isCrit } = this.rollDamage(baseDmg);
-            callbacks?.onPantherHitEnemy?.(e, dmg, isCrit);
-            hitStop = 0.035;
-          }
-        }
-      }
-
-      if (ps.timer >= ps.duration + ps.linger) {
-        ps.active = false;
-        this.pantherGroup.visible = false;
-      }
-    }
-    return hitStop;
-  }
-
   _updateBolts(dt, world, enemies, callbacks) {
     for (let i = this.bolts.length - 1; i >= 0; i--) {
       const b = this.bolts[i];
@@ -1436,6 +1430,10 @@ export class Player {
       let hit = b.life <= 0 || b.pos.y < 0.05 || world.hitObstaclePoint(b.pos);
       if (hit && b.life > 0) {
         this.vfx.spawnBurst(b.pos, 5, 'dust', 4, 12);
+      }
+
+      if (!hit && world.hitBarrelPoint?.(b.pos, this.vfx, enemies, this.audio, callbacks?.onBarrelEnemyHit)) {
+        hit = true;
       }
 
       if (!hit) {
@@ -1470,6 +1468,12 @@ export class Player {
       this.worldAxe.rotation.x -= 28 * dt;
       if (Math.random() < 0.6) this.vfx.spawnBurst(this.axePos, 1, 'frost', 2, 3);
 
+      if (world.hitBarrelPoint?.(this.axePos, this.vfx, enemies, this.audio, callbacks?.onBarrelEnemyHit)) {
+        this.axeState = 'returning';
+        this.recallLine.visible = true;
+        return false;
+      }
+
       for (const e of enemies) {
         if (!e.isAlive() || this.axeHitSet.has(e)) continue;
         const dx = e.position.x - this.axePos.x;
@@ -1477,7 +1481,8 @@ export class Player {
         const hitR = e.isBoss ? 1.8 : 1.05;
         if (dx * dx + dz * dz < hitR * hitR && Math.abs(this.axePos.y - (e.position.y + 1.3)) < 1.8) {
           this.axeHitSet.add(e);
-          const dmg = Math.round(100 * this.dmgMult * (1 + (this.weaponTier - 1) * 0.2));
+          const buffDmgMul = (this.overchargeTimer > 0 ? 1.25 : 1.0) * (this.furyTimer > 0 ? 1.35 : 1.0);
+          const dmg = Math.round(100 * this.dmgMult * buffDmgMul * (1 + (this.weaponTier - 1) * 0.2));
           callbacks?.onAxeHitEnemy?.(e, dmg, this.axePos);
           this.axeState = 'embedded';
           this.audio.playAxeStick();
@@ -1551,7 +1556,7 @@ export class Player {
 
     if (this.meleeTimer > 0) {
       const p = 1 - this.meleeTimer / this.meleeDuration;
-      if (this.meleeKind === 'heavy') {
+      if (this.meleeKind === 'heavy' || this.meleeKind === 'counter') {
         visRotY = p * Math.PI * 2;
         rArmX = 1.45;
         rArmZ = -1.1;
@@ -1562,7 +1567,7 @@ export class Player {
       }
     }
 
-    this.visual.rotation.y = this.meleeKind === 'heavy' && this.meleeTimer > 0
+    this.visual.rotation.y = (this.meleeKind === 'heavy' || this.meleeKind === 'counter') && this.meleeTimer > 0
       ? visRotY
       : THREE.MathUtils.lerp(this.visual.rotation.y, 0, k);
     this.torsoGroup.rotation.x = THREE.MathUtils.lerp(this.torsoGroup.rotation.x, torsoX, k);
@@ -1572,7 +1577,13 @@ export class Player {
     this.leftArm.rotation.x = THREE.MathUtils.lerp(this.leftArm.rotation.x, lArmX, k);
 
     if (this.isMoving && this.isGrounded) {
-      this.walkPhase += dt * (this.isSprinting ? 14 : 9.5);
+      const swiftStepMul = this.swiftnessTimer > 0 ? 1.25 : 1.0;
+      this.walkPhase += dt * (this.isSprinting ? 14 : 9.5) * swiftStepMul;
+      const s = Math.sin(this.walkPhase);
+      if ((this.stepSign > 0 && s < 0) || (this.stepSign < 0 && s > 0)) {
+        this.stepSign = -this.stepSign;
+        this.audio.playFootstep?.(this.isSprinting);
+      }
     }
     const stride = this.isMoving && this.isGrounded ? Math.sin(this.walkPhase) * (this.isSprinting ? 0.72 : 0.5) : 0;
     this.leftLeg.rotation.x = THREE.MathUtils.lerp(this.leftLeg.rotation.x, stride, k);

@@ -36,6 +36,12 @@ const LOOT_DEFS = {
     color: 0xff6b35,
     ringColor: 0xff4f1f,
     calloutClass: 'callout-crit'
+  },
+  airdrop: {
+    label: 'MYTHIC OVERCHARGE!',
+    color: 0xffd24a,
+    ringColor: 0x28f5ff,
+    calloutClass: 'callout-gold'
   }
 };
 
@@ -102,6 +108,73 @@ export class LootManager {
     else if (roll < 0.93) type = 'upgrade';
     else type = 'armor3';
     this.spawnCrate(pos, type);
+  }
+
+  spawnAirDrop(pos, audio) {
+    const def = LOOT_DEFS.airdrop;
+    const root = new THREE.Group();
+    root.position.set(pos.x, 0, pos.z);
+
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0xffd24a,
+      transparent: true,
+      opacity: 0.88,
+      side: THREE.DoubleSide,
+      depthWrite: false
+    });
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.95, 1.35, 24), ringMat);
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.08;
+    root.add(ring);
+
+    // Tall 42m Golden Light Beacon visible across the entire island!
+    const tallBeaconMat = new THREE.MeshBasicMaterial({
+      color: 0xffdf5c,
+      transparent: true,
+      opacity: 0.34,
+      side: THREE.DoubleSide,
+      depthWrite: false
+    });
+    const tallBeacon = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.82, 42, 12, 1, true), tallBeaconMat);
+    tallBeacon.position.y = 21;
+    root.add(tallBeacon);
+
+    const crateGroup = new THREE.Group();
+    crateGroup.position.y = 30;
+    const boxMat = new THREE.MeshStandardMaterial({
+      color: 0xffc83b,
+      emissive: new THREE.Color(0xff9f1c),
+      emissiveIntensity: 0.5,
+      roughness: 0.25,
+      metalness: 0.65
+    });
+    const box = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.8, 1.12), boxMat);
+    box.castShadow = true;
+    crateGroup.add(box);
+
+    const cyanBand = new THREE.Mesh(
+      new THREE.BoxGeometry(1.18, 0.16, 1.18),
+      new THREE.MeshBasicMaterial({ color: 0x28f5ff })
+    );
+    crateGroup.add(cyanBand);
+
+    root.add(crateGroup);
+    this.scene.add(root);
+
+    audio?.playAirDropChime?.();
+    this.vfx.spawnRing(pos, { color: 0xffd24a, startScale: 0.8, endScale: 5.0, duration: 0.6 });
+
+    this.items.push({
+      type: 'airdrop',
+      def,
+      root,
+      crateGroup,
+      ring,
+      pos: new THREE.Vector3(pos.x, 0, pos.z),
+      phase: Math.random() * Math.PI * 2,
+      dropY: 30,
+      landed: false
+    });
   }
 
   spawnCrate(pos, type = 'medkit') {
@@ -209,13 +282,24 @@ export class LootManager {
     for (let i = this.items.length - 1; i >= 0; i--) {
       const item = this.items[i];
       item.crateGroup.rotation.y += dt * 1.45;
-      item.crateGroup.position.y = 0.54 + Math.sin(elapsed * 2.8 + item.phase) * 0.12;
+      if (item.type === 'airdrop' && !item.landed) {
+        item.dropY = Math.max(0.65, item.dropY - 22 * dt);
+        item.crateGroup.position.y = item.dropY;
+        if (item.dropY <= 0.65) {
+          item.landed = true;
+          this.vfx.spawnRing(item.pos, { color: 0xffd24a, startScale: 0.6, endScale: 4.5, duration: 0.45 });
+          this.vfx.spawnBurst(item.pos.clone().add(new THREE.Vector3(0, 0.6, 0)), 18, 'gold', 7.5);
+        }
+      } else {
+        item.crateGroup.position.y = (item.type === 'airdrop' ? 0.68 : 0.54) + Math.sin(elapsed * 2.8 + item.phase) * 0.12;
+      }
       item.ring.scale.setScalar(0.95 + Math.sin(elapsed * 3.2 + item.phase) * 0.08);
 
       if (!player.isAlive()) continue;
+      if (item.type === 'airdrop' && !item.landed) continue;
       const dist = Math.hypot(player.position.x - item.pos.x, player.position.z - item.pos.z);
-      if (dist < 2.05) {
-        const picked = this._applyLoot(item, player, audio, onLootToast);
+      if (dist < (item.type === 'airdrop' ? 2.4 : 2.05)) {
+        const picked = this._applyLoot(item, player, audio, onLootToast, onShardPickup);
         if (picked) {
           this.scene.remove(item.root);
           this.items.splice(i, 1);
@@ -266,9 +350,22 @@ export class LootManager {
     }
   }
 
-  _applyLoot(item, player, audio, onLootToast) {
+  _applyLoot(item, player, audio, onLootToast, onShardPickup) {
     const pos = item.pos.clone().add(new THREE.Vector3(0, 1.3, 0));
-    if (item.type === 'medkit') {
+    if (item.type === 'airdrop') {
+      player.activateOvercharge?.(20);
+      player.equipArmor(3);
+      player.armor = player.maxArmor;
+      player.addMedkit(1);
+      onShardPickup?.(60);
+      audio?.playAirDropChime?.();
+      this.vfx.spawnRing(item.pos, { color: 0xffd24a, startScale: 0.5, endScale: 4.8, duration: 0.48 });
+      this.vfx.spawnBurst(pos, 24, 'gold', 8.5);
+      this.vfx.spawnBurst(pos, 18, 'cyan', 7.5);
+      this.vfx.spawnCallout(pos.clone().add(new THREE.Vector3(0, 0.5, 0)), 'MYTHIC OVERCHARGE +60 SHARDS!', 'callout-gold', 1.35);
+      onLootToast?.('MYTHIC OVERCHARGE (20s) + FULL ARMOR!');
+      return true;
+    } else if (item.type === 'medkit') {
       player.addMedkit(1);
       audio?.playHealOrb?.();
       this.vfx.spawnBurst(pos, 10, 'gold', 5.5);

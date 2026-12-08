@@ -16,6 +16,7 @@ const _desiredCamPos = new THREE.Vector3();
 const _lookAtPt = new THREE.Vector3();
 
 const ARMORY_STORAGE_KEY = 'god_of_ash_armory_v1';
+const RANK_STORAGE_KEY = 'god_of_ash_rank_v1';
 const MAX_ARMORY_LEVEL = 6;
 const STREAK_LABELS = {
   2: 'DOUBLE KILL!',
@@ -25,11 +26,27 @@ const STREAK_LABELS = {
   6: 'GODLIKE!'
 };
 
+const RANK_TIERS = [
+  { name: 'BRONZE', cls: 'bronze', min: 0 },
+  { name: 'SILVER', cls: 'silver', min: 300 },
+  { name: 'GOLD', cls: 'gold', min: 700 },
+  { name: 'PLATINUM', cls: 'platinum', min: 1300 },
+  { name: 'HEROIC', cls: 'heroic', min: 2100 },
+  { name: 'GRANDMASTER', cls: 'grandmaster', min: 3200 }
+];
+
+const MODE_LABELS = {
+  royale: 'BATTLE ROYALE',
+  horde: 'HORDE GAUNTLET',
+  boss: 'BOSS DUEL'
+};
+
 /**
- * Core 60 FPS TPS Action Engine:
- * Bright daylight island, Smart Auto-Targeting + Target Ring,
- * Spectral Panther Shadow Pounce, Execute Slow-Mo Finishers,
- * 5-Wave + Mini-Boss + Void King Progression, Gold Shards & Persistent Upgrade Armory.
+ * Core 60 FPS AAA TPS Action Engine:
+ *  - Bright golden-daylight island, free visible desktop mouse cursor + mobile multi-touch
+ *  - Telegraphed 0.65s attacks, Perfect Dodge 0.25s slow-mo Counter-Slash, Directional Damage Arcs
+ *  - Mythic Air-Drops (45s), Destructible Explosive Magma Barrels, Ancient Runic Totems
+ *  - Persistent Shadow Panther Companion, 3 Match Modes & Warrior Rank Progression
  */
 export class Game {
   constructor(dom) {
@@ -37,6 +54,7 @@ export class Game {
     this.state = 'title'; // title | playing | paused | ending | victory | defeat
     this.fastMode = false;
     this.selectedSkin = 'spartan';
+    this.mode = 'royale'; // royale | horde | boss
     this.upgradeDrawerOpen = false;
 
     // Three.js Renderer
@@ -65,6 +83,8 @@ export class Game {
     this.shakeIntensity = 0;
     this.hitMarkerTimer = 0;
     this.damageFlashTimer = 0;
+    this.damageArcTimer = 0;
+    this.damageArcDeg = 0;
     this.hitStopTimer = 0;
     this.slowMoTimer = 0;
     this.slowMoScale = 1.0;
@@ -81,15 +101,19 @@ export class Game {
     // 3D Glowing Target Ring under Auto-Targeted Enemy
     this._buildTargetRing();
 
-    // Persistent Armory State
+    // Persistent Armory & Warrior Rank
     this.armory = this._loadArmory();
+    this.rankState = this._loadRank();
     this.player.applyArmoryBonuses(this.armory);
 
-    // Match stats & Wave / Streak Progression
+    // Match stats & Progression
     this.wave = 1;
+    this.maxStage = 5;
     this.waveClearTimer = 0;
+    this.airDropTimer = 45;
     this.kills = 0;
     this.headshots = 0;
+    this.perfectDodges = 0;
     this.damageDealt = 0;
     this.elapsed = 0;
     this.zoneDamageTick = 0;
@@ -111,10 +135,12 @@ export class Game {
     this._onResize = () => this.resize();
     window.addEventListener('resize', this._onResize);
 
-    // Start title backdrop camera orbit
+    // Start title backdrop camera orbit & display Rank Badge
     this.world.resetZone();
+    this.world.resetProps();
     this.player.reset();
     this.player.setSkin(this.selectedSkin);
+    this._updateRankUI();
 
     this.lastTime = performance.now();
     this._loop = (now) => {
@@ -151,6 +177,55 @@ export class Game {
     this.targetRing.add(inner);
 
     this.scene.add(this.targetRing);
+  }
+
+  _loadRank() {
+    const fallback = { rp: 0, wins: 0, matches: 0 };
+    try {
+      const raw = localStorage.getItem(RANK_STORAGE_KEY);
+      if (!raw) return fallback;
+      const p = JSON.parse(raw);
+      return {
+        rp: Math.max(0, Number(p.rp) || 0),
+        wins: Math.max(0, Number(p.wins) || 0),
+        matches: Math.max(0, Number(p.matches) || 0)
+      };
+    } catch {
+      return fallback;
+    }
+  }
+
+  _saveRank() {
+    try {
+      localStorage.setItem(RANK_STORAGE_KEY, JSON.stringify(this.rankState));
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  _getRankInfo(rp) {
+    let idx = 0;
+    for (let i = 0; i < RANK_TIERS.length; i++) {
+      if (rp >= RANK_TIERS[i].min) idx = i;
+    }
+    const cur = RANK_TIERS[idx];
+    const next = RANK_TIERS[idx + 1] || null;
+    const pct = next ? Math.min(100, ((rp - cur.min) / (next.min - cur.min)) * 100) : 100;
+    return { tier: cur.name, cls: cur.cls, rp, nextMin: next ? next.min : null, pct };
+  }
+
+  _updateRankUI() {
+    const info = this._getRankInfo(this.rankState.rp);
+    if (this.dom.titleRankTier) {
+      this.dom.titleRankTier.textContent = info.tier;
+      this.dom.titleRankTier.className = `rank-tier ${info.cls}`;
+    }
+    if (this.dom.titleRankRp) {
+      this.dom.titleRankRp.textContent = info.nextMin ? `${info.rp} / ${info.nextMin} RP` : `${info.rp} RP (MAX TIER)`;
+    }
+    if (this.dom.titleRankFill) {
+      this.dom.titleRankFill.style.width = `${info.pct}%`;
+    }
   }
 
   _loadArmory() {
@@ -268,6 +343,11 @@ export class Game {
     this.player.setSkin(skinId);
   }
 
+  setMode(modeId) {
+    if (!MODE_LABELS[modeId]) return;
+    this.mode = modeId;
+  }
+
   setMuted(muted) {
     this.audio.setMuted(muted);
   }
@@ -282,17 +362,22 @@ export class Game {
     }
     this.audio.unlock();
     this.audio.setBossDrums(false);
+    this.audio.setBattleIntensity(0, false);
     this.controls.clearAimToggle();
 
     this.state = 'playing';
     this.upgradeDrawerOpen = false;
     this.wave = 1;
+    this.maxStage = this.mode === 'horde' ? 5 : 3;
     this.waveClearTimer = 0;
+    this.airDropTimer = 45;
     this.kills = 0;
     this.headshots = 0;
+    this.perfectDodges = 0;
     this.damageDealt = 0;
     this.elapsed = 0;
     this.zoneDamageTick = 0;
+    this.damageArcTimer = 0;
     this.hitStopTimer = 0;
     this.slowMoTimer = 0;
     this.slowMoScale = 1.0;
@@ -303,12 +388,28 @@ export class Game {
     this.cameraPitch = 0.14;
 
     this.world.resetZone();
+    this.world.setZoneEnabled(this.mode === 'royale');
+    this.world.resetProps();
     this.player.applyArmoryBonuses(this.armory);
     this.player.reset();
     this.player.setSkin(this.selectedSkin);
     this.loot.spawnInitialLoot(this.world.lootSpawns);
     this.enemies.clear();
-    this.enemies.spawnWave(1, this.player.position, this.audio);
+
+    if (this.mode === 'royale') {
+      const specs = this.world.enemySpawns.slice(0, 10).map((pos, i) => ({
+        pos,
+        type: i % 4 === 0 ? 'shield' : i % 3 === 0 ? 'marksman' : 'blade'
+      }));
+      this.enemies.spawnBattleground(specs);
+      this.showBanner('BATTLE ROYALE · SURVIVE & CLAIM AIR-DROPS!', 'gold');
+    } else if (this.mode === 'horde') {
+      this.enemies.spawnWave(1, this.player.position, this.audio);
+      this.showBanner('HORDE GAUNTLET · WAVE 1 BEGINS!', 'gold');
+    } else {
+      this.enemies.spawnBossDuelStage(1, this.player.position, this.audio);
+      this.showBanner('BOSS DUEL · SOLAR COLOSSUS AWAKENS!', 'boss');
+    }
 
     this.dom.titleOverlay?.classList.add('hidden');
     this.dom.pauseOverlay?.classList.add('hidden');
@@ -318,11 +419,11 @@ export class Game {
     this.dom.blackEndOverlay?.classList.add('hidden');
     this.dom.bossHud?.classList.add('hidden');
     this.dom.upgradeDrawer?.classList.add('hidden');
+    this.dom.damageArc?.classList.remove('active');
     this.dom.hud?.classList.remove('hidden');
 
     if (this.dom.killFeed) this.dom.killFeed.innerHTML = '';
     this._updateUpgradeUI();
-    this.showBanner('WAVE 1 · HUNT THE RAIDERS!', 'gold');
     this.audio.playWaveBanner();
   }
 
@@ -332,6 +433,7 @@ export class Game {
     this.state = nextPaused ? 'paused' : 'playing';
     this.dom.pauseOverlay?.classList.toggle('hidden', !nextPaused);
     if (nextPaused) {
+      this.audio.setBattleIntensity(0, false);
       this.upgradeDrawerOpen = false;
       this.dom.upgradeDrawer?.classList.add('hidden');
     }
@@ -351,6 +453,27 @@ export class Game {
     this.dom.streakBanner.classList.add('show');
     this.streakBannerTimer = 2.4;
     this.audio.playKillStreak?.(count);
+  }
+
+  _showDamageArc(sourcePos) {
+    if (!sourcePos) return;
+    const px = this.player.position.x;
+    const pz = this.player.position.z;
+    const dx = sourcePos.x - px;
+    const dz = sourcePos.z - pz;
+    if (dx * dx + dz * dz < 0.01) return;
+
+    const sinY = Math.sin(this.cameraYaw);
+    const cosY = Math.cos(this.cameraYaw);
+    const fwd = dx * -sinY + dz * -cosY;
+    const right = dx * cosY + dz * -sinY;
+    this.damageArcDeg = Math.atan2(right, fwd) * (180 / Math.PI);
+    this.damageArcTimer = 0.68;
+
+    if (this.dom.damageArc) {
+      this.dom.damageArc.style.transform = `translate(-50%, -50%) rotate(${this.damageArcDeg.toFixed(1)}deg)`;
+      this.dom.damageArc.classList.add('active');
+    }
   }
 
   pushKillFeed(text, isHeadshot = false) {
@@ -496,7 +619,7 @@ export class Game {
       knockback: 1.5,
       audio: this.audio
     });
-    this._handleEnemyHitResult(target, res, '⚡ EXECUTE', true);
+    this._handleEnemyHitResult(target, res, '⚡ FINISHER', true);
     this.player.healOnKill(35);
     this.loot.spawnShards(target.position, 6, 30);
   }
@@ -532,13 +655,65 @@ export class Game {
       if (enemy.isVoidKing) {
         this.loot.spawnShards(enemy.position, 14, 150);
         this.audio.setBossDrums(false);
+        this.audio.setBattleIntensity(0, false);
         this._startEndingCutscene();
       } else {
-        const shardVal = enemy.isMiniBoss ? 65 : enemy.type === 'shield' ? 25 : 18;
+        const shardVal = enemy.isRegionBoss ? 75 : enemy.isMiniBoss ? 65 : enemy.type === 'shield' ? 25 : 18;
         const shardCount = enemy.isMiniBoss ? 9 : 5;
         this.loot.spawnShards(enemy.position, shardCount, shardVal);
         this.loot.spawnEnemyDrop(enemy.position);
       }
+    }
+  }
+
+  _awardMatchRankAndScorecard(isVictory) {
+    const modeLabel = MODE_LABELS[this.mode] || 'BATTLE ROYALE';
+    const stageBonus = this.wave * 35;
+    const victoryBonus = isVictory ? 120 : 0;
+    const earnedRp =
+      this.kills * 12 +
+      this.headshots * 6 +
+      this.perfectDodges * 18 +
+      stageBonus +
+      victoryBonus;
+
+    this.rankState.rp += earnedRp;
+    this.rankState.matches += 1;
+    if (isVictory) this.rankState.wins += 1;
+    this._saveRank();
+    this._updateRankUI();
+
+    const info = this._getRankInfo(this.rankState.rp);
+    const scoreTotal = this.kills * 100 + this.perfectDodges * 180 + this.headshots * 60 + (isVictory ? 500 : 0);
+    const rating =
+      isVictory && scoreTotal >= 1800 ? 'S+ MYTHIC'
+        : isVictory || scoreTotal >= 1200 ? 'S LEGENDARY'
+          : scoreTotal >= 650 ? 'A HEROIC'
+            : 'B WARRIOR';
+
+    const cellsHtml = [
+      ['MODE', modeLabel],
+      ['ELIMINATIONS', String(this.kills)],
+      ['CRITS / HEADSHOTS', String(this.headshots)],
+      ['COUNTER DODGES', String(this.perfectDodges)],
+      ['TOTAL DAMAGE', String(this.damageDealt)],
+      ['RANK POINTS', `+${earnedRp} RP`]
+    ].map(([k, v]) => `<div class="score-cell"><span>${k}</span><strong>${v}</strong></div>`).join('');
+
+    const rankLine = `RANK: ${info.tier} (${info.rp} RP${info.nextMin ? ` · NEXT TIER AT ${info.nextMin}` : ' · MAX'})`;
+
+    if (isVictory) {
+      if (this.dom.victoryMvp) this.dom.victoryMvp.textContent = `MVP RATING: ${rating}`;
+      if (this.dom.endStats) this.dom.endStats.textContent = `${modeLabel} VICTORY · +${earnedRp} RANK POINTS`;
+      if (this.dom.victoryScorecard) this.dom.victoryScorecard.innerHTML = cellsHtml;
+      if (this.dom.victoryRankText) this.dom.victoryRankText.textContent = rankLine;
+    } else {
+      if (this.dom.resultMvp) this.dom.resultMvp.textContent = `MVP RATING: ${rating}`;
+      if (this.dom.resultSubtitle) {
+        this.dom.resultSubtitle.textContent = `${modeLabel} · STAGE ${this.wave}/${this.maxStage} · +${earnedRp} RP`;
+      }
+      if (this.dom.resultScorecard) this.dom.resultScorecard.innerHTML = cellsHtml;
+      if (this.dom.resultRankText) this.dom.resultRankText.textContent = rankLine;
     }
   }
 
@@ -578,9 +753,7 @@ export class Game {
       this.dom.endingOverlay?.classList.add('hidden');
       this.dom.mirrorOverlay?.classList.add('hidden');
       this.dom.blackEndOverlay?.classList.remove('hidden');
-      if (this.dom.endStats) {
-        this.dom.endStats.textContent = `ELIMINATIONS: ${this.kills} · SHARDS: ${this.armory.shards} · DAMAGE: ${this.damageDealt}`;
-      }
+      this._awardMatchRankAndScorecard(true);
       this.state = 'victory';
     }
   }
@@ -600,14 +773,13 @@ export class Game {
     this.state = 'defeat';
     this.targetRing.visible = false;
     this.audio.setBossDrums(false);
+    this.audio.setBattleIntensity(0, false);
     this.dom.hud?.classList.add('hidden');
     this.dom.bossHud?.classList.add('hidden');
     this.dom.upgradeDrawer?.classList.add('hidden');
     this.dom.resultOverlay?.classList.remove('hidden');
     if (this.dom.resultTitle) this.dom.resultTitle.textContent = 'ELIMINATED';
-    if (this.dom.resultSubtitle) {
-      this.dom.resultSubtitle.textContent = `WAVE ${this.wave}/5 · ${this.kills} KILLS · ${this.damageDealt} DMG · ${this.armory.shards} SHARDS SAVED`;
-    }
+    this._awardMatchRankAndScorecard(false);
   }
 
   tick(rawDt) {
@@ -626,7 +798,7 @@ export class Game {
     }
 
     if (this.state === 'paused' || this.state === 'victory' || this.state === 'defeat') {
-      const input = this.controls.sample();
+      const input = this.controls.sample(rawDt);
       if (this.state === 'paused' && input.pause) {
         this.togglePause(false);
       }
@@ -673,8 +845,8 @@ export class Game {
       this.toggleUpgradeDrawer();
     }
 
-    // Pause simulation cleanly while Upgrade Armory drawer is open
     if (this.upgradeDrawerOpen) {
+      this.audio.setBattleIntensity(0, false);
       this.renderer.render(this.scene, this.camera);
       return;
     }
@@ -689,7 +861,7 @@ export class Game {
       return;
     }
 
-    // Slow-motion Execute juice
+    // Slow-motion Execute & Perfect Dodge Matrix Juice
     let dt = rawDt;
     if (this.slowMoTimer > 0) {
       this.slowMoTimer -= rawDt;
@@ -730,11 +902,23 @@ export class Game {
 
     const callbacks = {
       audio: this.audio,
-      onPlayerHurt: () => {
-        this.damageFlashTimer = 0.32;
-        this.triggerShake(0.22, 0.16);
+      onPerfectDodge: () => {
+        this.perfectDodges++;
+        this.slowMoTimer = 0.25;
+        this.slowMoScale = 0.28;
+        this.audio.playPerfectDodge?.();
+        this.triggerShake(0.14, 0.12);
+      },
+      onPlayerHurt: (_dmg, sourcePos) => {
+        this.damageFlashTimer = 0.34;
+        this.triggerShake(0.18, 0.14);
+        this._showDamageArc(sourcePos);
       },
       onBossSlam: () => this.triggerShake(0.38, 0.28),
+      onBarrelEnemyHit: (enemy, res, label) => {
+        this._handleEnemyHitResult(enemy, res, label);
+        this.triggerShake(0.28, 0.22);
+      },
       onBoltHitEnemy: (enemy, dmg, isHeadshot) => {
         const res = enemy.takeHit({
           attackerPos: this.player.position,
@@ -760,20 +944,32 @@ export class Game {
         this._handleEnemyHitResult(enemy, res, 'LEVIATHAN AXE');
         this.triggerShake(0.18, 0.12);
       },
-      onPantherHitEnemy: (enemy, dmg, isCrit) => {
+      onPantherHitEnemy: (enemy, dmg, isCrit, isFinalClaw) => {
         const res = enemy.takeHit({
           attackerPos: this.player.position,
           damage: dmg,
-          stagger: 48,
+          stagger: isFinalClaw ? 42 : 24,
           isHeadshot: isCrit,
           isHeavy: true,
           breaksGuard: true,
-          knockdown: true,
-          knockback: 1.4,
+          knockdown: isFinalClaw,
+          knockback: isFinalClaw ? 1.5 : 0.7,
           audio: this.audio
         });
-        this._handleEnemyHitResult(enemy, res, 'SHADOW POUNCE');
-        this.triggerShake(0.24, 0.18);
+        this._handleEnemyHitResult(enemy, res, 'PANTHER FRENZY');
+        this.triggerShake(isFinalClaw ? 0.24 : 0.12, 0.14);
+      },
+      onPantherAllyHit: (enemy, dmg, isCrit) => {
+        const res = enemy.takeHit({
+          attackerPos: this.player.position,
+          damage: dmg,
+          stagger: 28,
+          isHeadshot: isCrit,
+          isHeavy: false,
+          knockback: 0.6,
+          audio: this.audio
+        });
+        this._handleEnemyHitResult(enemy, res, 'SHADOW PANTHER');
       }
     };
 
@@ -786,7 +982,9 @@ export class Game {
       this.enemies.enemies,
       callbacks,
       this.autoTarget,
-      this.autoShotTarget
+      this.autoShotTarget,
+      this.elapsed,
+      this.enemies
     );
 
     if (pEvents.hitStop > 0) {
@@ -796,17 +994,24 @@ export class Game {
       this.triggerShake(0.055, 0.06);
     }
 
-    // Resolve Melee Hits (4-hit Cleaver / Heavy Spinning Cleave / Leviathan / Twin Blades)
+    // Resolve Melee Hits & Destructible Magma Barrels
     if (pEvents.meleeHit) {
       const mh = pEvents.meleeHit;
-      const weaponName = mh.breaksGuard
-        ? 'HEAVY CLEAVE'
-        : this.player.activeSlot === 3
-          ? 'TWIN BLADES'
-          : this.player.activeSlot === 2
-            ? 'LEVIATHAN AXE'
-            : 'RUNIC CLEAVER';
+      const weaponName = mh.isCounter
+        ? 'COUNTER-CLEAVE'
+        : mh.breaksGuard
+          ? 'HEAVY CLEAVE'
+          : this.player.activeSlot === 3
+            ? 'TWIN BLADES'
+            : this.player.activeSlot === 2
+              ? 'LEVIATHAN AXE'
+              : 'RUNIC CLEAVER';
       let landedHit = false;
+
+      if (this.world.damageBarrelInArea(this.player.position, mh.range, this.vfx, this.enemies.enemies, this.audio, callbacks.onBarrelEnemyHit)) {
+        landedHit = true;
+      }
+
       for (const e of this.enemies.getAliveEnemies()) {
         const dx = e.position.x - this.player.position.x;
         const dz = e.position.z - this.player.position.z;
@@ -836,14 +1041,24 @@ export class Game {
       }
     }
 
-    // Update World & Shrinking Safe Zone
+    // Update World, Safe Zone, Explosive Barrels & Runic Totems
     this.world.update(dt, this.elapsed, (stage) => {
       this.showBanner(`SAFE ZONE SHRINKING · STAGE ${stage}`, 'zone');
       this.audio.playWaveBanner();
     });
+    this.world.updateProps(
+      dt,
+      this.elapsed,
+      this.player,
+      this.vfx,
+      this.enemies.enemies,
+      this.audio,
+      callbacks.onBarrelEnemyHit,
+      (msg) => this.showBanner(msg, 'zone')
+    );
 
-    // Outside Safe Zone damage tick
-    const outsideZone = this.world.isOutsideZone(this.player.position);
+    // Outside Safe Zone damage tick (Battle Royale mode)
+    const outsideZone = this.mode === 'royale' && this.world.isOutsideZone(this.player.position);
     this.dom.zoneWarning?.classList.toggle('hidden', !outsideZone);
     if (outsideZone && this.player.isAlive()) {
       this.zoneDamageTick += dt;
@@ -856,9 +1071,25 @@ export class Game {
       this.zoneDamageTick = 0;
     }
 
-    // Update Enemies & Loot/Shards
+    // Mythic Air-Drop every 45 seconds!
+    this.airDropTimer -= dt;
+    if (this.airDropTimer <= 0) {
+      this.airDropTimer = 45;
+      const r = Math.min(26, Math.max(8, this.world.zoneRadius - 8));
+      const a = Math.random() * Math.PI * 2;
+      const dropPos = new THREE.Vector3(Math.cos(a) * r, 0, Math.sin(a) * r);
+      this.world.resolveObstacles(dropPos, 1.5);
+      this.loot.spawnAirDrop(dropPos, this.audio);
+      this.showBanner('MYTHIC AIR-DROP LANDED!', 'gold');
+    }
+
+    // Update Enemies, Loot & Adaptive Combat Audio Pulse
     this.enemies.update(dt, this.elapsed, this.player, callbacks);
+    const nearbyEngaged = this.enemies.getNearbyEngagedCount(this.player.position, 20);
+    this.audio.setBattleIntensity(nearbyEngaged, true);
+
     this.loot.update(dt, this.elapsed, this.player, this.audio, {
+      onLootToast: (msg) => this.showBanner(msg, 'gold'),
       onShardPickup: (val) => {
         this.armory.shards += val;
         this._saveArmory();
@@ -866,30 +1097,73 @@ export class Game {
       }
     });
 
-    // Wave Progression (Waves 1 -> 5 Void King)
+    // Mode-Specific Wave / Stage Progression
     const aliveCount = this.enemies.getAliveCount();
-    if (aliveCount === 0 && this.wave < 5) {
-      if (this.waveClearTimer <= 0) {
-        this.waveClearTimer = 2.8;
-        this.armory.shards += 40;
-        this._saveArmory();
-        this._updateUpgradeUI();
-        this.showBanner(`WAVE ${this.wave} CLEARED! +40 SHARDS · CHECK UPGRADES!`, 'gold');
+    if (this.mode === 'royale') {
+      if (this.wave === 1 && aliveCount <= 3) {
+        this.wave = 2;
+        this.enemies.spawnWave(2, this.player.position, this.audio);
+        this.showBanner('REINFORCEMENTS · MINI-BOSS APPROACHING!', 'boss');
         this.audio.playWaveBanner();
-      } else {
-        this.waveClearTimer -= dt;
+      } else if (this.wave === 2 && aliveCount <= 2 && !this.enemies.voidKingSpawned) {
+        this.wave = 3;
+        const bossPos = new THREE.Vector3(
+          this.world.zoneCenter.x + (Math.random() - 0.5) * 6,
+          0,
+          this.world.zoneCenter.z + (Math.random() - 0.5) * 6
+        );
+        this.enemies.spawnVoidKing(bossPos, this.audio);
+        this.showBanner('FINAL CIRCLE · THE VOID KING DESCENDS!', 'boss');
+        this.audio.setBossDrums(true, 0.25);
+      }
+    } else if (this.mode === 'horde') {
+      if (aliveCount === 0 && this.wave < 5) {
         if (this.waveClearTimer <= 0) {
-          this.wave++;
-          this.enemies.spawnWave(this.wave, this.player.position, this.audio);
-          if (this.wave === 5) {
-            this.showBanner('FINAL WAVE · THE VOID KING DESCENDS!', 'boss');
-            this.audio.setBossDrums(true, 0.25);
-          } else if (this.wave === 2 || this.wave === 4) {
-            this.showBanner(`WAVE ${this.wave} · MINI-BOSS APPROACHING!`, 'boss');
-            this.audio.playWaveBanner();
-          } else {
-            this.showBanner(`WAVE ${this.wave} · INCOMING RAIDERS!`, 'gold');
-            this.audio.playWaveBanner();
+          this.waveClearTimer = 2.8;
+          this.armory.shards += 40;
+          this._saveArmory();
+          this._updateUpgradeUI();
+          this.showBanner(`WAVE ${this.wave} CLEARED! +40 SHARDS · PRESS [U] TO UPGRADE!`, 'gold');
+          this.audio.playWaveBanner();
+        } else {
+          this.waveClearTimer -= dt;
+          if (this.waveClearTimer <= 0) {
+            this.wave++;
+            this.enemies.spawnWave(this.wave, this.player.position, this.audio);
+            if (this.wave === 5) {
+              this.showBanner('FINAL WAVE · THE VOID KING DESCENDS!', 'boss');
+              this.audio.setBossDrums(true, 0.25);
+            } else if (this.wave === 2 || this.wave === 4) {
+              this.showBanner(`WAVE ${this.wave} · MINI-BOSS APPROACHING!`, 'boss');
+              this.audio.playWaveBanner();
+            } else {
+              this.showBanner(`WAVE ${this.wave} · INCOMING RAIDERS!`, 'gold');
+              this.audio.playWaveBanner();
+            }
+          }
+        }
+      }
+    } else if (this.mode === 'boss') {
+      if (aliveCount === 0 && this.wave < 3) {
+        if (this.waveClearTimer <= 0) {
+          this.waveClearTimer = 2.6;
+          this.armory.shards += 60;
+          this._saveArmory();
+          this._updateUpgradeUI();
+          this.player.healOnKill(60);
+          this.showBanner(`BOSS DEFEATED! +60 SHARDS · NEXT CHALLENGER INBOUND!`, 'gold');
+          this.audio.playWaveBanner();
+        } else {
+          this.waveClearTimer -= dt;
+          if (this.waveClearTimer <= 0) {
+            this.wave++;
+            this.enemies.spawnBossDuelStage(this.wave, this.player.position, this.audio);
+            if (this.wave === 2) {
+              this.showBanner('BOSS DUEL II · FROSTFLAME VALKYRIE!', 'boss');
+            } else {
+              this.showBanner('FINAL DUEL · THE VOID KING!', 'boss');
+              this.audio.setBossDrums(true, 0.25);
+            }
           }
         }
       }
@@ -1003,16 +1277,34 @@ export class Game {
       this.dom.damageVignette?.classList.remove('active');
     }
 
+    if (this.damageArcTimer > 0) {
+      this.damageArcTimer -= dt;
+      if (this.damageArcTimer <= 0) {
+        this.dom.damageArc?.classList.remove('active');
+      }
+    }
+
     if (this.dom.crosshair) {
       this.dom.crosshair.classList.toggle('on-target', this.crosshairOnTarget);
       this.dom.crosshair.classList.toggle('moving', this.player.isMoving);
     }
 
     // Top-left stats
-    if (this.dom.waveCount) this.dom.waveCount.textContent = `${this.wave}/5`;
+    if (this.dom.waveCount) this.dom.waveCount.textContent = `${this.wave}/${this.maxStage}`;
     if (this.dom.aliveCount) this.dom.aliveCount.textContent = String(this.enemies.getAliveCount());
     if (this.dom.killsCount) this.dom.killsCount.textContent = String(this.kills);
     if (this.dom.shardsCount) this.dom.shardsCount.textContent = String(this.armory.shards);
+
+    // Active Buff Pills
+    if (this.dom.buffBar) {
+      const pills = [];
+      if (this.player.counterTimer > 0) pills.push(`<span class="buff-pill counter">⚡ COUNTER ${this.player.counterTimer.toFixed(1)}s</span>`);
+      if (this.player.overchargeTimer > 0) pills.push(`<span class="buff-pill overcharge">✦ OVERCHARGE ${Math.ceil(this.player.overchargeTimer)}s</span>`);
+      if (this.player.swiftnessTimer > 0) pills.push(`<span class="buff-pill">💨 SWIFT ${Math.ceil(this.player.swiftnessTimer)}s</span>`);
+      if (this.player.furyTimer > 0) pills.push(`<span class="buff-pill fury">🔥 FURY ${Math.ceil(this.player.furyTimer)}s</span>`);
+      if (this.player.vitalityBuffTimer > 0) pills.push(`<span class="buff-pill vitality">💚 VITALITY ${Math.ceil(this.player.vitalityBuffTimer)}s</span>`);
+      this.dom.buffBar.innerHTML = pills.join('');
+    }
 
     // HP & Armor Bars
     if (this.dom.hpFill) {
@@ -1032,6 +1324,13 @@ export class Game {
     }
     if (this.dom.medkitCount) {
       this.dom.medkitCount.textContent = String(this.player.medkits);
+    }
+
+    // Counter-Ready Gold Attack Button State
+    const counterReady = this.player.counterReady;
+    this.dom.controls.btnAttack?.classList.toggle('counter-ready', counterReady);
+    if (this.dom.attackBtnLabel) {
+      this.dom.attackBtnLabel.textContent = counterReady ? 'COUNTER!' : 'ATTACK';
     }
 
     // Skill Cooldowns & Execute Prompt
@@ -1063,13 +1362,13 @@ export class Game {
       this.dom.slot3Sub.textContent = `LV.${this.player.weaponTier} DUAL`;
     }
 
-    // Void King Boss Bar
-    const vk = this.enemies.voidKing;
-    if (vk && vk.isAlive()) {
+    // Active Boss Bar (Void King or Region Boss / Mini-Boss)
+    const boss = this.enemies.getActiveBoss();
+    if (boss && boss.isAlive()) {
       this.dom.bossHud?.classList.remove('hidden');
-      if (this.dom.bossName) this.dom.bossName.textContent = vk.name;
+      if (this.dom.bossName) this.dom.bossName.textContent = boss.name;
       if (this.dom.bossHpFill) {
-        this.dom.bossHpFill.style.width = `${Math.max(0, (vk.hp / vk.maxHp) * 100)}%`;
+        this.dom.bossHpFill.style.width = `${Math.max(0, (boss.hp / boss.maxHp) * 100)}%`;
       }
     } else {
       this.dom.bossHud?.classList.add('hidden');
@@ -1099,21 +1398,55 @@ export class Game {
     ctx.fill();
 
     // Shrinking Safe Zone Ring
-    const zx = half + this.world.zoneCenter.x * scale;
-    const zy = half + this.world.zoneCenter.z * scale;
-    ctx.beginPath();
-    ctx.arc(zx, zy, this.world.zoneRadius * scale, 0, Math.PI * 2);
-    ctx.strokeStyle = '#38d9ff';
-    ctx.lineWidth = 1.8;
-    ctx.stroke();
+    if (this.mode === 'royale') {
+      const zx = half + this.world.zoneCenter.x * scale;
+      const zy = half + this.world.zoneCenter.z * scale;
+      ctx.beginPath();
+      ctx.arc(zx, zy, this.world.zoneRadius * scale, 0, Math.PI * 2);
+      ctx.strokeStyle = '#38d9ff';
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+    }
 
-    // Loot Crates
+    // Magma Barrels & Runic Totems
+    for (const p of this.world.getPropBlips()) {
+      const x = half + p.x * scale;
+      const y = half + p.z * scale;
+      if (p.kind === 'barrel') {
+        ctx.fillStyle = '#ff4422';
+        ctx.fillRect(x - 1.5, y - 1.5, 3, 3);
+      } else if (p.kind === 'totem') {
+        ctx.fillStyle = `#${p.color.toString(16).padStart(6, '0')}`;
+        ctx.beginPath();
+        ctx.arc(x, y, 3.0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Loot Crates & Mythic Air-Drops
     const lootBlips = this.loot.getRadarBlips();
     for (const l of lootBlips) {
       const lx = half + l.x * scale;
       const ly = half + l.z * scale;
-      ctx.fillStyle = l.type === 'medkit' ? '#49f28a' : l.type === 'upgrade' ? '#ff9933' : '#ffe066';
-      ctx.fillRect(lx - 1.5, ly - 1.5, 3, 3);
+      if (l.type === 'airdrop') {
+        ctx.fillStyle = '#ffe54a';
+        ctx.beginPath();
+        ctx.arc(lx, ly, 4.0, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.fillStyle = l.type === 'medkit' ? '#49f28a' : l.type === 'upgrade' ? '#ff9933' : '#ffe066';
+        ctx.fillRect(lx - 1.5, ly - 1.5, 3, 3);
+      }
+    }
+
+    // Active Shadow Panther Companion
+    if (this.player.companion) {
+      const cx = half + this.player.companion.root.position.x * scale;
+      const cy = half + this.player.companion.root.position.z * scale;
+      ctx.fillStyle = '#28f5ff';
+      ctx.beginPath();
+      ctx.arc(cx, cy, 2.3, 0, Math.PI * 2);
+      ctx.fill();
     }
 
     // Enemy & Gunfire Blips

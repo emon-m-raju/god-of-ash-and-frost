@@ -410,7 +410,28 @@ body.camera-dragging #game-canvas {
   font-weight: 900;
 }
 
-/* ---------- Center Crosshair & Hit-Marker ---------- */
+/* ---------- Directional Damage Arc & Center Crosshair ---------- */
+.damage-arc {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  width: 152px;
+  height: 152px;
+  border-radius: 50%;
+  border: 6px solid transparent;
+  border-top-color: #ff2236;
+  filter: drop-shadow(0 0 12px rgba(255, 34, 54, 0.95));
+  transform: translate(-50%, -50%) rotate(0deg);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.14s ease;
+  z-index: 15;
+}
+
+.damage-arc.active {
+  opacity: 1;
+}
+
 .crosshair {
   position: fixed;
   top: 50%;
@@ -589,6 +610,30 @@ body.camera-dragging #game-canvas {
   gap: 6px;
   width: min(330px, 52vw);
 }
+
+.buff-bar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 5px;
+  min-height: 18px;
+}
+
+.buff-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 0.4px;
+  background: rgba(12, 20, 34, 0.85);
+  border: 1px solid #38bdf8;
+  color: #7ef9ff;
+}
+
+.buff-pill.overcharge { border-color: #ffd24a; color: #ffe57a; box-shadow: 0 0 10px rgba(255, 210, 74, 0.45); }
+.buff-pill.fury { border-color: #ff6b2b; color: #ffab7a; }
+.buff-pill.vitality { border-color: #3ee87a; color: #8dffb3; }
+.buff-pill.counter { border-color: #ffe24a; color: #fff29a; background: rgba(140, 82, 12, 0.85); }
 
 .medkit-channel {
   width: 180px;
@@ -842,6 +887,14 @@ body.camera-dragging #game-canvas {
   box-shadow: 0 4px 18px rgba(40, 245, 255, 0.45);
 }
 
+.act-attack.counter-ready {
+  border-color: #ffe54a;
+  background: radial-gradient(circle, rgba(255, 214, 56, 0.96), rgba(214, 102, 16, 0.92));
+  color: #160f08;
+  box-shadow: 0 0 24px rgba(255, 214, 56, 0.92);
+  animation: execPulse 0.42s infinite alternate;
+}
+
 .act-attack .btn-main {
   font-size: 13px;
 }
@@ -1088,13 +1141,141 @@ body.camera-dragging #game-canvas {
 
 .title-card,
 .settings-card {
-  width: min(460px, 92vw);
-  background: rgba(14, 22, 34, 0.88);
+  width: min(490px, 94vw);
+  max-height: 92dvh;
+  overflow-y: auto;
+  background: rgba(14, 22, 34, 0.9);
   border: 1.5px solid rgba(255, 206, 86, 0.45);
   border-radius: 14px;
-  padding: 22px 24px;
+  padding: 18px 22px;
   text-align: center;
   box-shadow: 0 14px 40px rgba(0, 0, 0, 0.55);
+}
+
+.rank-badge {
+  margin: 0 auto 10px;
+  padding: 7px 12px;
+  border-radius: 10px;
+  background: rgba(10, 16, 28, 0.82);
+  border: 1px solid rgba(255, 212, 74, 0.4);
+  max-width: 280px;
+}
+
+.rank-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 5px;
+}
+
+.rank-tier {
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 1px;
+}
+.rank-tier.bronze { color: #e29b5a; }
+.rank-tier.silver { color: #e2e8f0; }
+.rank-tier.gold { color: #ffd24a; }
+.rank-tier.platinum { color: #38bdf8; }
+.rank-tier.heroic { color: #ff4d6d; }
+.rank-tier.grandmaster { color: #d88eff; text-shadow: 0 0 10px rgba(216, 142, 255, 0.7); }
+
+.rank-rp {
+  font-size: 11px;
+  font-weight: 800;
+  color: #cbd5e1;
+}
+
+.rank-bar-track {
+  height: 5px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+
+.rank-bar-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #38bdf8, #ffd24a);
+  transition: width 0.25s ease;
+}
+
+.mode-picker {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.mode-chip {
+  padding: 8px 6px;
+  border-radius: 9px;
+  border: 1.5px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.06);
+  color: #dce8f5;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mode-chip strong {
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.4px;
+}
+
+.mode-chip span {
+  font-size: 9px;
+  color: #9bb4ce;
+}
+
+.mode-chip.active {
+  border-color: #28f5ff;
+  background: rgba(40, 245, 255, 0.18);
+  color: #ffffff;
+  box-shadow: 0 0 12px rgba(40, 245, 255, 0.24);
+}
+
+.mvp-pill {
+  display: inline-block;
+  margin: 8px auto 4px;
+  padding: 4px 14px;
+  border-radius: 999px;
+  border: 1px solid #ffd24a;
+  background: rgba(255, 204, 56, 0.18);
+  color: #ffe27a;
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 1px;
+}
+
+.mvp-scorecard {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 7px;
+  margin: 10px 0;
+}
+
+.score-cell {
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: rgba(20, 30, 48, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 11px;
+}
+
+.score-cell span { color: #9cb4cd; font-weight: 700; }
+.score-cell strong { color: #ffffff; font-size: 13px; }
+
+.rank-summary-line {
+  font-size: 12px;
+  font-weight: 800;
+  color: #7ef9ff;
+  margin-bottom: 14px;
 }
 
 .title-eyebrow {

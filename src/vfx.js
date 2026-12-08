@@ -98,6 +98,62 @@ export class VFXManager {
       });
     }
 
+    // Pooled 0.65s Enemy Telegraph Ground Warning Rings (filling inner disc + outer rim)
+    this.warnings = [];
+    const warnOuterGeo = new THREE.RingGeometry(0.92, 1.0, 28);
+    warnOuterGeo.rotateX(-Math.PI / 2);
+    const warnFillGeo = new THREE.CircleGeometry(1.0, 28);
+    warnFillGeo.rotateX(-Math.PI / 2);
+    for (let i = 0; i < 8; i++) {
+      const outerMat = new THREE.MeshBasicMaterial({
+        color: 0xff2a3a,
+        transparent: true,
+        opacity: 0.9,
+        side: THREE.DoubleSide,
+        depthWrite: false
+      });
+      const fillMat = new THREE.MeshBasicMaterial({
+        color: 0xff2a3a,
+        transparent: true,
+        opacity: 0.28,
+        side: THREE.DoubleSide,
+        depthWrite: false
+      });
+      const grp = new THREE.Group();
+      const outer = new THREE.Mesh(warnOuterGeo, outerMat);
+      const fill = new THREE.Mesh(warnFillGeo, fillMat);
+      fill.scale.setScalar(0.05);
+      grp.add(outer, fill);
+      grp.visible = false;
+      scene.add(grp);
+      this.warnings.push({
+        grp,
+        outerMat,
+        fillMat,
+        fill,
+        active: false,
+        life: 0,
+        maxLife: 0.65,
+        radius: 3.0
+      });
+    }
+
+    // Pooled Sniper / Projectile Telegraph Warning Laser Lines
+    this.warningLines = [];
+    const lineGeo = new THREE.BoxGeometry(0.11, 0.04, 1.0);
+    for (let i = 0; i < 8; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0xff2846,
+        transparent: true,
+        opacity: 0.72,
+        depthWrite: false
+      });
+      const mesh = new THREE.Mesh(lineGeo, mat);
+      mesh.visible = false;
+      scene.add(mesh);
+      this.warningLines.push({ mesh, mat, active: false, life: 0, maxLife: 0.65 });
+    }
+
     // Pooled jagged Chain Lightning Arcs (for Stormbreaker Thunder Axe)
     this.lightningArcs = [];
     for (let i = 0; i < 6; i++) {
@@ -199,6 +255,43 @@ export class VFXManager {
     s.mesh.visible = true;
   }
 
+  spawnWarningRing(pos, { color = 0xff2a3a, radius = 3.0, duration = 0.65 } = {}) {
+    const w = this.warnings.find((item) => !item.active) || this.warnings[0];
+    w.active = true;
+    w.life = 0;
+    w.maxLife = duration;
+    w.radius = radius;
+    w.outerMat.color.setHex(color);
+    w.fillMat.color.setHex(color);
+    w.outerMat.opacity = 0.92;
+    w.fillMat.opacity = 0.25;
+    w.fill.scale.setScalar(0.08);
+    w.grp.position.set(pos.x, 0.07, pos.z);
+    w.grp.scale.setScalar(radius);
+    w.grp.visible = true;
+  }
+
+  spawnWarningLine(startPos, endPos, { color = 0xff2846, duration = 0.65 } = {}) {
+    const wl = this.warningLines.find((item) => !item.active) || this.warningLines[0];
+    const dx = endPos.x - startPos.x;
+    const dy = (endPos.y || 1.2) - (startPos.y || 1.2);
+    const dz = endPos.z - startPos.z;
+    const len = Math.max(1.0, Math.hypot(dx, dy, dz));
+    wl.active = true;
+    wl.life = 0;
+    wl.maxLife = duration;
+    wl.mat.color.setHex(color);
+    wl.mat.opacity = 0.78;
+    wl.mesh.position.set(
+      (startPos.x + endPos.x) * 0.5,
+      ((startPos.y || 1.2) + (endPos.y || 1.2)) * 0.5,
+      (startPos.z + endPos.z) * 0.5
+    );
+    wl.mesh.scale.set(1, 1, len);
+    wl.mesh.lookAt(endPos.x, endPos.y || 1.2, endPos.z);
+    wl.mesh.visible = true;
+  }
+
   spawnLightningArc(fromPos, toPos, color = 0x9cf7ff) {
     const arc = this.lightningArcs.find((a) => !a.active) || this.lightningArcs[0];
     arc.active = true;
@@ -292,6 +385,35 @@ export class VFXManager {
       const p = s.life / s.maxLife;
       s.mesh.rotation.z += s.spinSpeed * dt;
       s.mat.opacity = 0.9 * (1 - p);
+    }
+
+    // Update warning rings & sniper lines
+    for (let i = 0; i < this.warnings.length; i++) {
+      const w = this.warnings[i];
+      if (!w.active) continue;
+      w.life += dt;
+      if (w.life >= w.maxLife) {
+        w.active = false;
+        w.grp.visible = false;
+        continue;
+      }
+      const p = w.life / w.maxLife;
+      w.fill.scale.setScalar(Math.min(1, p));
+      w.fillMat.opacity = 0.18 + p * 0.28;
+      w.outerMat.opacity = 0.75 + Math.sin(p * Math.PI * 6) * 0.22;
+    }
+
+    for (let i = 0; i < this.warningLines.length; i++) {
+      const wl = this.warningLines[i];
+      if (!wl.active) continue;
+      wl.life += dt;
+      if (wl.life >= wl.maxLife) {
+        wl.active = false;
+        wl.mesh.visible = false;
+        continue;
+      }
+      const p = wl.life / wl.maxLife;
+      wl.mat.opacity = 0.45 + Math.sin(p * Math.PI * 8) * 0.35;
     }
 
     // Update chain lightning arcs

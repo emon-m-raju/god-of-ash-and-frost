@@ -23,6 +23,9 @@ export class BattlegroundWorld {
     this.clouds = [];
     this.lootSpawns = [];
     this.enemySpawns = [];
+    this.barrels = [];
+    this.totems = [];
+    this.zoneEnabled = true;
 
     // Shrinking Safe Zone state
     this.zoneCenter = new THREE.Vector3(0, 0, 0);
@@ -35,6 +38,8 @@ export class BattlegroundWorld {
     this._buildDaylightSkyAndSun();
     this._buildIslandTerrain();
     this._buildCompoundsAndCover();
+    this._buildMagmaBarrels();
+    this._buildRunicTotems();
     this._buildSafeZoneWall();
   }
 
@@ -315,6 +320,241 @@ export class BattlegroundWorld {
     }
   }
 
+  _buildMagmaBarrels() {
+    const barrelPositions = [
+      [-12, -12], [12, -12], [-12, 12], [12, 12],
+      [0, -24], [0, 24], [-24, 0], [24, 0]
+    ];
+    const bodyGeo = new THREE.CylinderGeometry(0.48, 0.52, 1.25, 12);
+    const bandGeo = new THREE.CylinderGeometry(0.53, 0.53, 0.16, 12);
+    const capGeo = new THREE.CylinderGeometry(0.36, 0.36, 0.08, 12);
+    const barrelMat = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.42, metalness: 0.45 });
+    const glowBandMat = new THREE.MeshBasicMaterial({ color: 0xff7b1c });
+    const warnRingGeo = new THREE.RingGeometry(0.65, 0.85, 20);
+    warnRingGeo.rotateX(-Math.PI / 2);
+
+    for (const [bx, bz] of barrelPositions) {
+      const grp = new THREE.Group();
+      grp.position.set(bx, 0, bz);
+
+      const body = new THREE.Mesh(bodyGeo, barrelMat);
+      body.position.y = 0.62;
+      body.castShadow = true;
+      grp.add(body);
+
+      const b1 = new THREE.Mesh(bandGeo, glowBandMat);
+      b1.position.y = 0.35;
+      const b2 = new THREE.Mesh(bandGeo, glowBandMat);
+      b2.position.y = 0.9;
+      const topCap = new THREE.Mesh(capGeo, glowBandMat);
+      topCap.position.y = 1.26;
+      grp.add(b1, b2, topCap);
+
+      const ring = new THREE.Mesh(
+        warnRingGeo,
+        new THREE.MeshBasicMaterial({ color: 0xff5a1f, transparent: true, opacity: 0.65, side: THREE.DoubleSide, depthWrite: false })
+      );
+      ring.position.y = 0.06;
+      grp.add(ring);
+
+      this.root.add(grp);
+      this.barrels.push({
+        grp,
+        pos: grp.position,
+        alive: true,
+        fuseTimer: 0
+      });
+    }
+  }
+
+  _buildRunicTotems() {
+    const specs = [
+      { kind: 'swiftness', label: 'TOTEM OF SWIFTNESS', color: 0x28f5ff, x: -16, z: -15 },
+      { kind: 'fury', label: 'TOTEM OF FURY', color: 0xff6b2b, x: 16, z: -15 },
+      { kind: 'vitality', label: 'TOTEM OF VITALITY', color: 0x3ee87a, x: 0, z: 16 }
+    ];
+    const stoneMat = new THREE.MeshStandardMaterial({ color: 0x3b4252, roughness: 0.72 });
+    const ringGeo = new THREE.RingGeometry(1.1, 1.35, 24);
+    ringGeo.rotateX(-Math.PI / 2);
+
+    for (const sp of specs) {
+      const grp = new THREE.Group();
+      grp.position.set(sp.x, 0, sp.z);
+
+      const base = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.72, 1.0, 6), stoneMat);
+      base.position.y = 0.5;
+      base.castShadow = true;
+      grp.add(base);
+
+      const crystalMat = new THREE.MeshBasicMaterial({ color: sp.color });
+      const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.46, 0), crystalMat);
+      crystal.position.y = 1.75;
+      grp.add(crystal);
+
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: sp.color,
+        transparent: true,
+        opacity: 0.78,
+        side: THREE.DoubleSide,
+        depthWrite: false
+      });
+      const ring = new THREE.Mesh(ringGeo, ringMat);
+      ring.position.y = 0.07;
+      grp.add(ring);
+
+      this.root.add(grp);
+      this.totems.push({
+        kind: sp.kind,
+        label: sp.label,
+        color: sp.color,
+        grp,
+        crystal,
+        crystalMat,
+        ringMat,
+        pos: grp.position,
+        cooldown: 0
+      });
+    }
+  }
+
+  resetProps() {
+    for (const b of this.barrels) {
+      b.alive = true;
+      b.fuseTimer = 0;
+      b.grp.visible = true;
+    }
+    for (const t of this.totems) {
+      t.cooldown = 0;
+      t.crystal.visible = true;
+      t.crystalMat.color.setHex(t.color);
+      t.ringMat.opacity = 0.78;
+    }
+  }
+
+  setZoneEnabled(enabled) {
+    this.zoneEnabled = Boolean(enabled);
+    this.zoneWall.visible = this.zoneEnabled;
+    this.zoneRing.visible = this.zoneEnabled;
+  }
+
+  _detonateBarrel(barrel, vfx, enemies, audio, onEnemyHit) {
+    if (!barrel.alive) return;
+    barrel.alive = false;
+    barrel.fuseTimer = 0;
+    barrel.grp.visible = false;
+
+    const p = barrel.pos;
+    vfx?.spawnBurst?.(new THREE.Vector3(p.x, 0.9, p.z), 30, 'orange', 11, 14);
+    vfx?.spawnBurst?.(new THREE.Vector3(p.x, 1.0, p.z), 18, 'crimson', 9, 12);
+    vfx?.spawnRing?.(p, { color: 0xff5a1f, startScale: 0.6, endScale: 6.8, duration: 0.45 });
+    vfx?.spawnCallout?.(new THREE.Vector3(p.x, 2.2, p.z), 'MAGMA BLAST!', 'callout-crit', 0.95);
+    audio?.playExplosion?.();
+
+    // Blast all nearby enemies
+    for (const e of enemies) {
+      if (!e.isAlive()) continue;
+      const dist = Math.hypot(e.position.x - p.x, e.position.z - p.z);
+      if (dist <= 6.8 + (e.radius || 0.6)) {
+        const dmg = Math.round(108 * Math.max(0.45, 1 - dist / 10));
+        const res = e.takeHit({
+          attackerPos: p,
+          damage: dmg,
+          stagger: 55,
+          isHeadshot: false,
+          isHeavy: true,
+          breaksGuard: true,
+          knockdown: true,
+          knockback: 2.2,
+          audio
+        });
+        e.applyBurn?.(4.0, 14);
+        onEnemyHit?.(e, res, 'MAGMA BARREL');
+      }
+    }
+
+    // Chain-detonate nearby barrels after brief 0.14s fuse!
+    for (const other of this.barrels) {
+      if (!other.alive || other === barrel) continue;
+      const d = Math.hypot(other.pos.x - p.x, other.pos.z - p.z);
+      if (d <= 6.8 && other.fuseTimer <= 0) {
+        other.fuseTimer = 0.14;
+      }
+    }
+  }
+
+  damageBarrelInArea(origin, radius, vfx, enemies, audio, onEnemyHit) {
+    let detonated = false;
+    for (const b of this.barrels) {
+      if (!b.alive) continue;
+      if (Math.hypot(b.pos.x - origin.x, b.pos.z - origin.z) <= radius + 0.65) {
+        this._detonateBarrel(b, vfx, enemies, audio, onEnemyHit);
+        detonated = true;
+      }
+    }
+    return detonated;
+  }
+
+  hitBarrelPoint(pos, vfx, enemies, audio, onEnemyHit) {
+    for (const b of this.barrels) {
+      if (!b.alive) continue;
+      if (pos.y <= 1.75 && Math.hypot(b.pos.x - pos.x, b.pos.z - pos.z) <= 0.95) {
+        this._detonateBarrel(b, vfx, enemies, audio, onEnemyHit);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  updateProps(dt, elapsed, player, vfx, enemies, audio, onEnemyHit, onBuffToast) {
+    for (const b of this.barrels) {
+      if (!b.alive) continue;
+      if (b.fuseTimer > 0) {
+        b.fuseTimer -= dt;
+        if (b.fuseTimer <= 0) {
+          this._detonateBarrel(b, vfx, enemies, audio, onEnemyHit);
+        }
+      }
+    }
+
+    for (const t of this.totems) {
+      if (t.cooldown > 0) {
+        t.cooldown = Math.max(0, t.cooldown - dt);
+        t.crystal.position.y = 1.2;
+        t.ringMat.opacity = 0.18;
+        t.crystalMat.color.setHex(0x4b5563);
+        if (t.cooldown === 0) {
+          t.crystalMat.color.setHex(t.color);
+          t.ringMat.opacity = 0.78;
+        }
+      } else {
+        t.crystal.rotation.y += dt * 1.9;
+        t.crystal.position.y = 1.75 + Math.sin(elapsed * 2.8 + t.pos.x) * 0.18;
+        t.ringMat.opacity = 0.68 + Math.sin(elapsed * 4.0) * 0.15;
+
+        if (player.isAlive() && Math.hypot(player.position.x - t.pos.x, player.position.z - t.pos.z) < 2.6) {
+          t.cooldown = 40;
+          player.activateTotemBuff?.(t.kind, 25);
+          audio?.playUpgrade?.();
+          vfx?.spawnRing?.(t.pos, { color: t.color, startScale: 0.6, endScale: 4.5, duration: 0.45 });
+          vfx?.spawnBurst?.(new THREE.Vector3(t.pos.x, 1.5, t.pos.z), 18, t.kind === 'fury' ? 'orange' : t.kind === 'vitality' ? 'gold' : 'cyan', 7.5);
+          vfx?.spawnCallout?.(new THREE.Vector3(t.pos.x, 2.5, t.pos.z), `${t.label} (25s)!`, 'callout-frost', 1.2);
+          onBuffToast?.(`${t.label} ACTIVE · 25s!`);
+        }
+      }
+    }
+  }
+
+  getPropBlips() {
+    const out = [];
+    for (const b of this.barrels) {
+      if (b.alive) out.push({ x: b.pos.x, z: b.pos.z, kind: 'barrel' });
+    }
+    for (const t of this.totems) {
+      out.push({ x: t.pos.x, z: t.pos.z, kind: t.cooldown <= 0 ? 'totem' : 'totem_cd', color: t.color });
+    }
+    return out;
+  }
+
   _buildSafeZoneWall() {
     // Glowing Blue/Gold Translucent Battle Royale Safe Zone Cylinder
     const geo = new THREE.CylinderGeometry(1, 1, 34, 48, 1, true);
@@ -427,6 +667,8 @@ export class BattlegroundWorld {
       this.clouds[i].group.position.x += this.clouds[i].speed * dt;
       if (this.clouds[i].group.position.x > 160) this.clouds[i].group.position.x = -160;
     }
+
+    if (!this.zoneEnabled) return;
 
     // Safe Zone Shrinking Cycle (64m -> 44m -> 28m -> 16m final circle)
     const radii = [44, 28, 16];

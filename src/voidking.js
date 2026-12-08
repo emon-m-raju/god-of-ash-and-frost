@@ -413,7 +413,7 @@ export class VoidKingBoss {
     );
     mesh.position.copy(start);
     this.scene.add(mesh);
-    this.projectiles.push({ mesh, pos: start, vel: dir.multiplyScalar(21), life: 2.3 });
+    this.projectiles.push({ mesh, pos: start, origin: start.clone(), vel: dir.multiplyScalar(21), life: 2.3 });
   }
 
   _spawnVoidMeteor(targetPos) {
@@ -469,7 +469,7 @@ export class VoidKingBoss {
       p.mesh.rotation.y += 10 * dt;
       let remove = p.life <= 0;
       if (!remove && player.isAlive() && Math.hypot(player.position.x - p.pos.x, player.position.z - p.pos.z) < 1.15) {
-        const res = player.receiveDamage(Math.round(18 * this.dmgMult), callbacks);
+        const res = player.receiveDamage(Math.round(18 * this.dmgMult), callbacks, p.origin || this.root.position);
         if (res !== 'dodged') remove = true;
       }
       if (remove) {
@@ -491,7 +491,7 @@ export class VoidKingBoss {
         this.vfx.spawnBurst(m.pos.clone().add(new THREE.Vector3(0, 0.5, 0)), 22, 'crimson', 9, 14);
         this.vfx.spawnRing(m.pos, { color: 0xff2233, startScale: 0.6, endScale: 4.0, duration: 0.36 });
         if (player.isAlive() && Math.hypot(player.position.x - m.pos.x, player.position.z - m.pos.z) < 3.4) {
-          player.receiveDamage(Math.round(24 * this.dmgMult), callbacks);
+          player.receiveDamage(Math.round(24 * this.dmgMult), callbacks, m.pos);
         }
         this.scene.remove(m.ring);
         this.scene.remove(m.rock);
@@ -539,8 +539,10 @@ export class VoidKingBoss {
       this.stateTimer += effDt;
       this.yaw += shortestAngleDiff(this.yaw, targetYaw) * Math.min(1, dt * 7);
       this.telegraphMat.color.setHex(0xffb838);
-      this.telegraphMat.opacity = 0.85;
+      this.telegraphMat.opacity = 0.92;
+      this.telegraphOrb.scale.setScalar(1.2 + Math.sin(this.stateTimer * 24) * 0.45);
       if (this.stateTimer >= this.stateDuration) {
+        this.telegraphOrb.scale.setScalar(1);
         this.state = 'strike_combo';
         this.stateTimer = 0;
         this.stateDuration = 0.32;
@@ -557,7 +559,7 @@ export class VoidKingBoss {
         this.telegraphMat.opacity = 0;
         callbacks?.audio?.playSwing?.(3, true);
         if (dist <= 4.5 && player.isAlive()) {
-          player.receiveDamage(Math.round(20 * this.dmgMult), callbacks);
+          player.receiveDamage(Math.round(20 * this.dmgMult), callbacks, this.root.position);
         }
       }
       if (this.stateTimer >= this.stateDuration) {
@@ -611,15 +613,19 @@ export class VoidKingBoss {
           this.state = 'windup_meteor';
           this.stateTimer = 0;
           this.stateDuration = 0.85;
+          this.vfx.spawnWarningRing(player.position, { color: 0xff2233, radius: 3.4, duration: 0.85 });
           callbacks?.audio?.playBossRedWarning?.();
         } else if (pick === 1 || dist > 6.5) {
           this.state = 'windup_volley';
           this.stateTimer = 0;
           this.stateDuration = 0.95;
+          const startWarn = this.root.position.clone().add(new THREE.Vector3(0, 1.8, 0));
+          this.vfx.spawnWarningLine(startWarn, player.position.clone().add(new THREE.Vector3(0, 1.2, 0)), { color: 0xc84dff, duration: 0.85 });
         } else {
           this.state = 'windup_combo';
           this.stateTimer = 0;
           this.stateDuration = 0.68;
+          this.vfx.spawnWarningRing(this.root.position, { color: 0xffb838, radius: 4.5, duration: 0.68 });
         }
       }
     }

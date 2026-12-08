@@ -18,6 +18,7 @@ const dom = {
   settingsBtn: $('btn-settings'),
 
   crosshair: $('crosshair'),
+  damageArc: $('damage-arc'),
   hitMarker: $('hit-marker'),
   killFeed: $('kill-feed'),
   centerBanner: $('center-banner'),
@@ -29,6 +30,7 @@ const dom = {
   bossName: $('boss-name'),
   bossHpFill: $('boss-hp-fill'),
 
+  buffBar: $('buff-bar'),
   hpFill: $('hp-fill'),
   hpText: $('hp-text'),
   armorFill: $('armor-fill'),
@@ -38,6 +40,7 @@ const dom = {
   slot1Ammo: $('slot-1-ammo'),
   slot2Sub: $('slot-2-sub'),
   slot3Sub: $('slot-3-sub'),
+  attackBtnLabel: $('attack-btn-label'),
   heavyCd: $('heavy-cd'),
   pounceCd: $('pounce-cd'),
 
@@ -57,17 +60,26 @@ const dom = {
   upgCritCost: $('upg-crit-cost'),
 
   titleOverlay: $('title-overlay'),
+  titleRankTier: $('title-rank-tier'),
+  titleRankRp: $('title-rank-rp'),
+  titleRankFill: $('title-rank-fill'),
   pauseOverlay: $('pause-overlay'),
   resultOverlay: $('result-overlay'),
   resultTitle: $('result-title'),
+  resultMvp: $('result-mvp'),
   resultSubtitle: $('result-subtitle'),
+  resultScorecard: $('result-scorecard'),
+  resultRankText: $('result-rank-text'),
   endingOverlay: $('ending-overlay'),
   endingSpeaker: $('ending-speaker'),
   endingText: $('ending-text'),
   mirrorOverlay: $('mirror-overlay'),
   mirrorCard: $('mirror-card'),
   blackEndOverlay: $('black-end-overlay'),
+  victoryMvp: $('victory-mvp'),
   endStats: $('end-stats'),
+  victoryScorecard: $('victory-scorecard'),
+  victoryRankText: $('victory-rank-text'),
 
   controls: {
     joystickZone: $('touch-joystick'),
@@ -97,6 +109,18 @@ stopDown($('btn-start-match'));
 $('btn-start-match')?.addEventListener('click', (e) => {
   e.stopPropagation();
   game.startMatch();
+});
+
+// Match Mode Selector (Battle Royale Island / Horde Gauntlet / Boss Duel)
+const modeButtons = document.querySelectorAll('[data-mode]');
+modeButtons.forEach((btn) => {
+  stopDown(btn);
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const id = btn.getAttribute('data-mode');
+    game.setMode(id);
+    modeButtons.forEach((b) => b.classList.toggle('active', b.getAttribute('data-mode') === id));
+  });
 });
 
 // Hero Skin Selector (Title Screen & Settings Modal)

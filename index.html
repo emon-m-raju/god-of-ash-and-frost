@@ -59,7 +59,8 @@
         <button id="btn-settings" class="top-chip" type="button">⚙</button>
       </div>
 
-      <!-- Center Dynamic Crosshair & Hit-Marker -->
+      <!-- Center Dynamic Crosshair, Directional Damage Arc & Hit-Marker -->
+      <div id="damage-arc" class="damage-arc"></div>
       <div id="crosshair" class="crosshair">
         <span class="ch-line ch-top"></span>
         <span class="ch-line ch-bottom"></span>
@@ -82,8 +83,9 @@
         </div>
       </div>
 
-      <!-- Bottom-Center: Instant Medkit, Armor, HP & 3 Weapon Slot Cards -->
+      <!-- Bottom-Center: Active Buffs, Instant Medkit, Armor, HP & 3 Weapon Slot Cards -->
       <div class="hud-bottom-center">
+        <div id="buff-bar" class="buff-bar"></div>
         <div class="vitals-row">
           <button id="btn-medkit" class="medkit-btn" type="button" title="Instant +120 HP Medkit [H / 3]">
             <span class="med-cross">+</span>
@@ -153,7 +155,7 @@
           </button>
 
           <button id="btn-attack" class="act-btn act-attack" type="button" title="Auto-Target Attack [Click / J]">
-            <span class="btn-main">ATTACK</span>
+            <span id="attack-btn-label" class="btn-main">ATTACK</span>
             <span class="btn-key">CLICK / J</span>
           </button>
         </div>
@@ -205,11 +207,35 @@
     <!-- Title Screen Overlay -->
     <div id="title-overlay" class="modal-overlay">
       <div class="title-card">
-        <div class="title-eyebrow">OPEN BATTLEGROUND · SMART AUTO-TARGET ACTION</div>
+        <div class="title-eyebrow">OPEN BATTLEGROUND · AAA SMART ACTION</div>
         <h1 class="title-logo">GOD OF ASH &amp; FROST</h1>
+
+        <div id="title-rank-badge" class="rank-badge">
+          <div class="rank-top">
+            <span id="title-rank-tier" class="rank-tier bronze">BRONZE</span>
+            <span id="title-rank-rp" class="rank-rp">0 RP</span>
+          </div>
+          <div class="rank-bar-track"><div id="title-rank-fill" class="rank-bar-fill"></div></div>
+        </div>
+
         <p class="title-desc">
-          Wield the Runic Cleaver, unleash the Spectral Panther, shatter Shield Guardians with Heavy Cleave, collect Gold Shards for live Armory Upgrades, and overthrow the Void King across 5 intense waves.
+          Hunt alongside your active Spectral Panther, trigger Perfect Dodge Counter-Cleaves, claim Mythic Air-Drops &amp; Runic Totems, detonate Magma Barrels, and rise to Grandmaster.
         </p>
+
+        <div id="mode-picker" class="mode-picker">
+          <button class="mode-chip active" data-mode="royale" type="button">
+            <strong>BATTLE ROYALE</strong>
+            <span>Safe Zone · Air-Drops</span>
+          </button>
+          <button class="mode-chip" data-mode="horde" type="button">
+            <strong>HORDE GAUNTLET</strong>
+            <span>5 Escalating Waves</span>
+          </button>
+          <button class="mode-chip" data-mode="boss" type="button">
+            <strong>BOSS DUEL</strong>
+            <span>1v1 Boss Rush</span>
+          </button>
+        </div>
 
         <div class="skin-picker">
           <button class="skin-chip active" data-skin="spartan" type="button">RUNIC HUNTRESS</button>
@@ -252,9 +278,12 @@
 
     <!-- Defeat Overlay -->
     <div id="result-overlay" class="modal-overlay hidden">
-      <div class="settings-card">
+      <div class="settings-card scorecard-modal">
         <h2 id="result-title">ELIMINATED</h2>
+        <div id="result-mvp" class="mvp-pill">MVP RATING: A</div>
         <p id="result-subtitle" class="result-sub"></p>
+        <div id="result-scorecard" class="mvp-scorecard"></div>
+        <div id="result-rank-text" class="rank-summary-line"></div>
         <button id="btn-retry" class="primary-btn" type="button">PLAY AGAIN</button>
       </div>
     </div>
@@ -285,9 +314,12 @@
     <!-- Final Cut-to-Black Victory Screen -->
     <div id="black-end-overlay" class="black-end-overlay hidden">
       <div class="black-end-content">
-        <div class="booyah-tag">VICTORY ROYALE · THE VOID KING HAS FALLEN</div>
+        <div class="booyah-tag">VICTORY ROYALE · MATCH MVP SCORECARD</div>
         <h1 class="the-end-title">THE END</h1>
+        <div id="victory-mvp" class="mvp-pill">MVP RATING: S+</div>
         <p id="end-stats" class="end-stats"></p>
+        <div id="victory-scorecard" class="mvp-scorecard"></div>
+        <div id="victory-rank-text" class="rank-summary-line"></div>
         <button id="btn-end-replay" class="primary-btn" type="button">DROP AGAIN</button>
       </div>
     </div>

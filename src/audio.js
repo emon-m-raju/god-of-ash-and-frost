@@ -16,6 +16,10 @@ export class SoundEngine {
     this._drumNext = 0;
     this._drumBeat = 0;
     this._drumIntensity = 0;
+    this._battleTimer = null;
+    this._battleNext = 0;
+    this._battleBeat = 0;
+    this._battleIntensity = 0;
   }
 
   unlock() {
@@ -521,6 +525,91 @@ export class SoundEngine {
     const base = 440 * Math.pow(1.06, Math.min(6, tier));
     this._tone({ type: 'triangle', startFreq: base, endFreq: base * 1.25, duration: 0.28, gain: 0.2 });
     this._tone({ type: 'sine', startFreq: base * 1.5, endFreq: base * 1.5, duration: 0.34, gain: 0.16, delay: 0.06 });
+  }
+
+  playFootstep(isSprint = false) {
+    if (!this._ready()) return;
+    const pitch = 0.9 + Math.random() * 0.22;
+    this._tone({
+      type: 'sine',
+      startFreq: (isSprint ? 105 : 85) * pitch,
+      endFreq: 42,
+      duration: 0.055,
+      gain: isSprint ? 0.09 : 0.055
+    });
+    this._noiseBurst({
+      duration: 0.048,
+      filterType: 'bandpass',
+      startFreq: (isSprint ? 1350 : 950) * pitch,
+      endFreq: 380,
+      q: 1.5,
+      gain: isSprint ? 0.065 : 0.04
+    });
+  }
+
+  playBladeClang() {
+    if (!this._ready()) return;
+    this._tone({ type: 'triangle', startFreq: 1180, endFreq: 860, duration: 0.16, gain: 0.18 });
+    this._tone({ type: 'sine', startFreq: 1840, endFreq: 1520, duration: 0.19, gain: 0.14, delay: 0.01 });
+    this._noiseBurst({ duration: 0.07, filterType: 'highpass', startFreq: 2800, endFreq: 1200, q: 1.8, gain: 0.16 });
+  }
+
+  playExplosion() {
+    if (!this._ready()) return;
+    this._tone({ type: 'sine', startFreq: 115, endFreq: 26, duration: 0.65, gain: 0.62 });
+    this._tone({ type: 'sawtooth', startFreq: 165, endFreq: 38, duration: 0.45, gain: 0.28 });
+    this._noiseBurst({ duration: 0.62, filterType: 'lowpass', startFreq: 1400, endFreq: 95, q: 0.8, gain: 0.52 });
+  }
+
+  playAirDropChime() {
+    if (!this._ready()) return;
+    const notes = [587.33, 880, 1174.66, 1760];
+    notes.forEach((f, idx) => {
+      this._tone({ type: 'sine', startFreq: f, endFreq: f * 1.01, duration: 0.55, gain: 0.18, delay: idx * 0.07, attack: 0.02 });
+    });
+  }
+
+  playPerfectDodge() {
+    if (!this._ready()) return;
+    this._tone({ type: 'sine', startFreq: 520, endFreq: 1240, duration: 0.24, gain: 0.26 });
+    this._tone({ type: 'triangle', startFreq: 1040, endFreq: 1560, duration: 0.26, gain: 0.18, delay: 0.03 });
+    this._noiseBurst({ duration: 0.18, filterType: 'highpass', startFreq: 2200, endFreq: 750, q: 1.5, gain: 0.2 });
+  }
+
+  /** Adaptive background combat pulse: activates when >= 2 nearby enemies engage. */
+  setBattleIntensity(nearbyCount = 0, active = true) {
+    const target = !active || nearbyCount < 2 ? 0 : Math.min(1, (nearbyCount - 1) / 4);
+    this._battleIntensity = target;
+    if (target > 0 && !this._battleTimer) {
+      this._battleNext = 0;
+      this._battleBeat = 0;
+      this._battleTimer = setInterval(() => this._scheduleBattlePulse(), 110);
+    } else if (target <= 0 && this._battleTimer) {
+      clearInterval(this._battleTimer);
+      this._battleTimer = null;
+    }
+  }
+
+  _scheduleBattlePulse() {
+    if (!this.ctx || this.ctx.state !== 'running' || this._battleIntensity <= 0) return;
+    const now = this.ctx.currentTime;
+    if (this._battleNext < now) this._battleNext = now + 0.04;
+    const stepDur = 60 / (108 + this._battleIntensity * 28) / 2;
+    while (this._battleNext < now + 0.28) {
+      const beat = this._battleBeat % 8;
+      const delay = this._battleNext - now;
+      const level = this._battleIntensity;
+      if (beat === 0 || beat === 4) {
+        this._tone({ type: 'sine', startFreq: 74, endFreq: 38, duration: 0.2, gain: 0.13 * level, delay });
+      } else if (beat === 2 || beat === 6) {
+        this._noiseBurst({ duration: 0.06, filterType: 'bandpass', startFreq: 680, endFreq: 240, q: 1.2, gain: 0.05 * level, delay });
+      }
+      if (level > 0.45 && (beat === 3 || beat === 7)) {
+        this._tone({ type: 'triangle', startFreq: 148, endFreq: 96, duration: 0.14, gain: 0.07 * level, delay });
+      }
+      this._battleNext += stepDur;
+      this._battleBeat++;
+    }
   }
 }
 
