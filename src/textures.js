@@ -480,3 +480,4 @@ export function buildSunlitEnvTexture(renderer) {
 
   return rt.texture;
 }
+

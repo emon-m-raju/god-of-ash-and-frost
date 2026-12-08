@@ -43,6 +43,12 @@ export class ShadowPantherCompanion {
     this.frenzyTick = 0;
     this.roarTimer = 0;
     this.victoryMode = false;
+    this.level = 1;
+    this.teamKills = 0;
+    this.autoComboLeft = 0;
+    this.autoComboTick = 0;
+    this.tagTeamCooldown = 0;
+    this.pendingHitStop = 0;
   }
 
   _buildMesh() {
@@ -72,6 +78,7 @@ export class ShadowPantherCompanion {
       emissiveIntensity: 0.55,
       roughness: 0.2
     });
+    this.clawMat = clawMat;
     const auraShellMat = new THREE.MeshBasicMaterial({
       color: 0x28f5ff,
       transparent: true,
@@ -79,6 +86,7 @@ export class ShadowPantherCompanion {
       blending: THREE.AdditiveBlending,
       depthWrite: false
     });
+    this.auraShellMat = auraShellMat;
     const eyeBallMat = new THREE.MeshBasicMaterial({ map: getEyeTexture(0x28f5ff) });
     const corneaMat = new THREE.MeshPhysicalMaterial({
       color: 0xffffff,
@@ -121,6 +129,19 @@ export class ShadowPantherCompanion {
     const auraBody = new THREE.Mesh(bodyGeo, auraShellMat);
     auraBody.scale.set(1.02, 1.12, 1.09);
     this.spineGroup.add(auraBody);
+
+    // Evolving Runic Spine Crystals (unlock visually as Pet Level grows Lv.2 -> Lv.5!)
+    this.spineRuneMat = new THREE.MeshBasicMaterial({ color: 0x28f5ff });
+    this.spineRunes = [];
+    for (let i = 0; i < 4; i++) {
+      const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.055 - i * 0.006, 0), this.spineRuneMat);
+      crystal.scale.set(0.65, 1.45, 0.9);
+      crystal.position.set(0, 0.205 - i * 0.015, -0.3 + i * 0.22);
+      crystal.rotation.x = -0.38;
+      crystal.visible = false;
+      this.spineGroup.add(crystal);
+      this.spineRunes.push(crystal);
+    }
 
     // Muscular sculpted shoulder & haunch masses
     for (const s of [-1, 1]) {
@@ -281,16 +302,94 @@ export class ShadowPantherCompanion {
 
   reset(heroPos) {
     this.state = 'follow';
-    this.autoCooldown = 1.6;
+    this.autoCooldown = 1.2;
     this.stateTimer = 0;
     this.target = null;
     this.frenzyStrikesLeft = 0;
+    this.autoComboLeft = 0;
+    this.tagTeamCooldown = 0;
+    this.pendingHitStop = 0;
     this.roarTimer = 0;
     this.victoryMode = false;
+    this.level = 1;
+    this.teamKills = 0;
+    this._syncLevelVisuals();
     this.root.position.set(heroPos.x - 1.5, 0, heroPos.z + 1.2);
     this.visual.position.set(0, 0, 0);
     this.visual.rotation.set(0, 0, 0);
     this.root.visible = true;
+  }
+
+  _syncLevelVisuals() {
+    const lv = Math.max(1, Math.min(5, this.level || 1));
+    this.visual.scale.setScalar(1 + (lv - 1) * 0.05);
+    if (this.auraShellMat) {
+      this.auraShellMat.color.setHex(lv >= 4 ? 0xffd24a : 0x28f5ff);
+      this.auraShellMat.opacity = 0.14 + (lv - 1) * 0.055;
+    }
+    if (this.spineRuneMat) {
+      this.spineRuneMat.color.setHex(lv >= 3 ? 0xffd24a : 0x28f5ff);
+    }
+    if (this.clawMat) {
+      this.clawMat.emissive.setHex(lv >= 3 ? 0xffbf38 : 0x28f5ff);
+    }
+    if (this.spineRunes) {
+      for (let i = 0; i < this.spineRunes.length; i++) {
+        this.spineRunes[i].visible = lv >= 2 && i < lv;
+      }
+    }
+  }
+
+  addLevel(delta = 1) {
+    const prev = this.level;
+    this.level = Math.min(5, Math.max(1, this.level + delta));
+    if (this.level > prev) {
+      this._syncLevelVisuals();
+      this.vfx.spawnRing(this.root.position, { color: 0xffd24a, startScale: 0.4, endScale: 4.0, duration: 0.45 });
+      this.vfx.spawnBurst(_cmpTmp.set(this.root.position.x, 0.9, this.root.position.z), 18, 'gold', 7.5);
+      this.vfx.spawnCallout(_cmpTmp.set(this.root.position.x, 1.8, this.root.position.z), `PANTHER EVOLVED · PET LV.${this.level}!`, 'callout-parry', 1.35);
+      this.audio?.playUpgrade?.();
+      return true;
+    }
+    return false;
+  }
+
+  registerTeamKill() {
+    this.teamKills++;
+    const targetLv = Math.min(5, 1 + Math.floor(this.teamKills / 3));
+    if (targetLv > this.level) {
+      this.addLevel(targetLv - this.level);
+    }
+  }
+
+  getDamageMultiplier() {
+    return 1 + (Math.max(1, this.level) - 1) * 0.22;
+  }
+
+  triggerTagTeamFinisher(target, player, callbacks) {
+    if (!target || !target.isAlive() || this.tagTeamCooldown > 0) return false;
+    this.tagTeamCooldown = 1.6;
+    const dx = target.position.x - this.root.position.x;
+    const dz = target.position.z - this.root.position.z;
+    const ang = Math.atan2(dx, dz) + Math.PI;
+    this.root.position.set(
+      target.position.x + Math.sin(ang) * 1.5,
+      0,
+      target.position.z + Math.cos(ang) * 1.5
+    );
+    this.yaw = Math.atan2(-(target.position.x - this.root.position.x), -(target.position.z - this.root.position.z));
+    this.root.rotation.y = this.yaw;
+
+    this.vfx.spawnSlashArc(this.root.position, this.yaw, 0.25, 0xffd24a, 1.85, false);
+    this.vfx.spawnSlashArc(this.root.position, this.yaw, -0.25, 0x28f5ff, 1.85, true);
+    this.vfx.spawnRing(target.position, { color: 0xffd24a, startScale: 0.4, endScale: 3.6, duration: 0.35 });
+    this.vfx.spawnCallout(_cmpTmp.set(target.position.x, 2.2, target.position.z), 'TAG-TEAM FINISHER!', 'callout-parry', 1.05);
+    this.audio?.playPantherPounce?.();
+    this.pendingHitStop = 0.04;
+
+    const dmg = Math.round(78 * this.getDamageMultiplier() * (player?.dmgMult || 1));
+    callbacks?.onPantherTagTeamHit?.(target, dmg);
+    return true;
   }
 
   triggerRoar() {
@@ -358,8 +457,12 @@ export class ShadowPantherCompanion {
     }
     this.root.visible = true;
 
-    let hitStop = 0;
-    if (this.autoCooldown > 0) this.autoCooldown -= dt;
+    let hitStop = this.pendingHitStop || 0;
+    this.pendingHitStop = 0;
+    const isFever = Boolean(player.feverTimer > 0);
+    const speedMul = (isFever ? 1.45 : 1.0) * (1 + (this.level - 1) * 0.08);
+    if (this.autoCooldown > 0) this.autoCooldown -= dt * speedMul;
+    if (this.tagTeamCooldown > 0) this.tagTeamCooldown = Math.max(0, this.tagTeamCooldown - dt);
     if (this.roarTimer > 0) this.roarTimer = Math.max(0, this.roarTimer - dt);
 
     // Synchronize panther aerial altitude alongside Hero during Launch Pad jumps
@@ -408,7 +511,7 @@ export class ShadowPantherCompanion {
         this.vfx.spawnBurst(this.root.position.clone().add(new THREE.Vector3(0, 0.85, 0)), 12, 'cyan', 7.5);
         this.audio.playBladeClang?.();
 
-        const baseClawDmg = (isFinalClaw ? 86 : 56) * (player.dmgMult || 1) * (player.pounceDmgMult || 1) * (1 + ((player.weaponTier || 1) - 1) * 0.2);
+        const baseClawDmg = (isFinalClaw ? 86 : 56) * this.getDamageMultiplier() * (player.dmgMult || 1) * (player.pounceDmgMult || 1) * (1 + ((player.weaponTier || 1) - 1) * 0.2);
         world?.damageBarrelInArea?.(this.root.position, 4.3, this.vfx, enemies, this.audio, callbacks?.onBarrelEnemyHit);
         for (const e of enemies) {
           if (!e.isAlive()) continue;
@@ -433,7 +536,7 @@ export class ShadowPantherCompanion {
         this.autoCooldown = 2.6;
       }
     } else if (this.state === 'auto_leap') {
-      this.stateTimer += dt;
+      this.stateTimer += dt * speedMul;
       if (this.target && this.target.isAlive()) {
         this.targetPos.set(this.target.position.x, 0, this.target.position.z);
       }
@@ -443,33 +546,51 @@ export class ShadowPantherCompanion {
       this.yaw = Math.atan2(-dx, -dz);
 
       const t = Math.min(1, this.stateTimer / this.stateDuration);
-      this.root.position.x += (dx / dist) * Math.min(dist, 22 * dt);
-      this.root.position.z += (dz / dist) * Math.min(dist, 22 * dt);
-      this.visual.position.y = Math.sin(t * Math.PI) * 0.95;
+      this.root.position.x += (dx / dist) * Math.min(dist, 28 * speedMul * dt);
+      this.root.position.z += (dz / dist) * Math.min(dist, 28 * speedMul * dt);
+      this.visual.position.y = Math.sin(t * Math.PI) * 1.0;
 
-      if (dist <= 1.75 || t >= 1) {
+      if (dist <= 1.85 || t >= 1) {
         this.visual.position.y = 0;
-        if (this.target && this.target.isAlive() && dist <= 3.8) {
-          this.vfx.spawnSlashArc(this.root.position, this.yaw, 0.18, 0x28f5ff, 1.35, false);
-          this.vfx.spawnBurst(_cmpTmp.set(this.target.position.x, 1.0, this.target.position.z), 10, 'cyan', 6.5);
-          this.audio.playSwing?.(2, false);
-          if (this.target.isVoidKing && this.target.shieldCrystals?.length) {
-            for (const cr of this.target.shieldCrystals) {
-              if (cr.alive) {
-                this.target.hitShieldCrystal(cr, 42, this.audio);
-                break;
+        this.state = 'auto_combo';
+        this.autoComboLeft = 2;
+        this.autoComboTick = 0;
+      }
+    } else if (this.state === 'auto_combo') {
+      this.autoComboTick -= dt * speedMul;
+      if (this.autoComboTick <= 0 && this.autoComboLeft > 0) {
+        this.autoComboLeft--;
+        this.autoComboTick = 0.14;
+        if (this.target && this.target.isAlive()) {
+          const dx = this.target.position.x - this.root.position.x;
+          const dz = this.target.position.z - this.root.position.z;
+          const dist = Math.hypot(dx, dz);
+          this.yaw = Math.atan2(-dx, -dz);
+          if (dist <= 4.0) {
+            const isBite = this.autoComboLeft === 0;
+            this.vfx.spawnSlashArc(this.root.position, this.yaw, isBite ? -0.22 : 0.22, isBite ? 0xffd24a : 0x28f5ff, 1.45, isBite);
+            this.vfx.spawnBurst(_cmpTmp.set(this.target.position.x, 1.0, this.target.position.z), 10, isBite ? 'gold' : 'cyan', 6.5);
+            this.audio.playSwing?.(isBite ? 3 : 2, isBite);
+            if (this.target.isVoidKing && this.target.shieldCrystals?.length) {
+              for (const cr of this.target.shieldCrystals) {
+                if (cr.alive) {
+                  this.target.hitShieldCrystal(cr, 36, this.audio);
+                  break;
+                }
               }
             }
+            const baseDmg = (isBite ? 58 : 38) * this.getDamageMultiplier() * (player.dmgMult || 1) * (1 + ((player.weaponTier || 1) - 1) * 0.15);
+            const { dmg, isCrit } = player.rollDamage(baseDmg);
+            callbacks?.onPantherAllyHit?.(this.target, dmg, isCrit || isBite);
           }
-          const baseDmg = 45 * (player.dmgMult || 1) * (1 + ((player.weaponTier || 1) - 1) * 0.15);
-          const { dmg, isCrit } = player.rollDamage(baseDmg);
-          callbacks?.onPantherAllyHit?.(this.target, dmg, isCrit);
         }
+      }
+      if (this.autoComboLeft <= 0 || !this.target || !this.target.isAlive()) {
         this.state = 'follow';
-        this.autoCooldown = this.target?.isBoss ? 2.1 : 2.8;
+        this.autoCooldown = Math.max(0.55, 1.75 - (this.level - 1) * 0.18);
       }
     } else {
-      // Autonomous follow + engage nearby threats
+      // Autonomous follow + engage nearby threats (18m lethal detection + priority Hero target assist)
       const spot = this._getFollowSpot(player);
       const dx = spot.x - this.root.position.x;
       const dz = spot.z - this.root.position.z;
@@ -478,7 +599,7 @@ export class ShadowPantherCompanion {
       if (dist > 22) {
         this.root.position.copy(spot);
       } else if (dist > 0.35) {
-        const spd = Math.min(13.5, Math.max(4.5, dist * 4.5));
+        const spd = Math.min(16.5, Math.max(5.5, dist * 5.0)) * speedMul;
         this.root.position.x += (dx / dist) * spd * dt;
         this.root.position.z += (dz / dist) * spd * dt;
         const moveYaw = Math.atan2(-dx, -dz);
@@ -487,18 +608,22 @@ export class ShadowPantherCompanion {
         this.yaw += shortestAngleDiff(this.yaw, player.yaw || 0) * Math.min(1, dt * 10);
       }
 
-      // Autonomous pounce trigger when enemy is near Hero (prioritizes Void King & bosses at extended range!)
       if (this.autoCooldown <= 0) {
         let bestEnemy = null;
-        let bestScore = Infinity;
-        for (const e of enemies) {
-          if (!e.isAlive()) continue;
-          const d = Math.hypot(e.position.x - player.position.x, e.position.z - player.position.z);
-          const maxRange = e.isBoss ? 22.0 : 15.0;
-          const score = e.isBoss ? d * 0.65 : d;
-          if (d < maxRange && score < bestScore) {
-            bestScore = score;
-            bestEnemy = e;
+        const heroTarget = player.lastAttackedTarget;
+        if (heroTarget && heroTarget.isAlive() && Math.hypot(heroTarget.position.x - player.position.x, heroTarget.position.z - player.position.z) <= 18.0) {
+          bestEnemy = heroTarget;
+        } else {
+          let bestScore = Infinity;
+          for (const e of enemies) {
+            if (!e.isAlive()) continue;
+            const d = Math.hypot(e.position.x - player.position.x, e.position.z - player.position.z);
+            const maxRange = e.isBoss ? 24.0 : 18.0;
+            const score = e.isBoss || e.isBounty ? d * 0.65 : d;
+            if (d < maxRange && score < bestScore) {
+              bestScore = score;
+              bestEnemy = e;
+            }
           }
         }
         if (bestEnemy) {
@@ -506,8 +631,8 @@ export class ShadowPantherCompanion {
           this.targetPos.copy(bestEnemy.position);
           this.state = 'auto_leap';
           this.stateTimer = 0;
-          this.stateDuration = 0.34;
-          this.vfx.spawnBurst(_cmpTmp.set(this.root.position.x, 0.6, this.root.position.z), 6, 'cyan', 4.0);
+          this.stateDuration = 0.28;
+          this.vfx.spawnBurst(_cmpTmp.set(this.root.position.x, 0.6, this.root.position.z), 6, 'cyan', 4.5);
         }
       }
     }

@@ -122,6 +122,21 @@ body.camera-dragging #game-canvas {
   opacity: 1;
 }
 
+.fever-vignette {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 6;
+  opacity: 0;
+  background: radial-gradient(circle, transparent 52%, rgba(255, 198, 40, 0.42) 100%);
+  box-shadow: inset 0 0 42px rgba(255, 180, 28, 0.38);
+  transition: opacity 0.25s ease;
+}
+
+.fever-vignette.active {
+  opacity: 1;
+}
+
 /* ---------- Main HUD Container ---------- */
 .hud {
   position: fixed;
@@ -653,6 +668,27 @@ body.camera-dragging #game-canvas {
 .buff-pill.gem-frost { border-color: #46e6ff; color: #a8f6ff; }
 .buff-pill.gem-lightning { border-color: #9e7bff; color: #d8c8ff; }
 .buff-pill.gem-vampiric { border-color: #ff4260; color: #ffabb8; }
+.buff-pill.fever { border-color: #ffd24a; color: #fff4b8; background: linear-gradient(90deg, rgba(168, 86, 12, 0.9), rgba(212, 130, 14, 0.9)); box-shadow: 0 0 12px rgba(255, 200, 40, 0.65); }
+.buff-pill.super-storm { border-color: #38efff; color: #d8fcff; background: rgba(14, 72, 112, 0.9); box-shadow: 0 0 10px rgba(56, 239, 255, 0.5); }
+.buff-pill.super-solar { border-color: #ff6a22; color: #ffe0c2; background: rgba(132, 42, 12, 0.9); box-shadow: 0 0 10px rgba(255, 106, 34, 0.5); }
+
+.pet-lv-pill {
+  padding: 4px 7px;
+  border-radius: 7px;
+  border: 1.5px solid rgba(40, 245, 255, 0.68);
+  background: rgba(10, 26, 40, 0.84);
+  color: #7ef9ff;
+  font-size: 9px;
+  font-weight: 900;
+  white-space: nowrap;
+  flex-shrink: 0;
+  box-shadow: 0 0 8px rgba(40, 245, 255, 0.24);
+}
+.pet-lv-pill.evolved {
+  border-color: #ffd24a;
+  color: #ffe88a;
+  box-shadow: 0 0 12px rgba(255, 210, 74, 0.45);
+}
 .buff-pill.fury { border-color: #ff6b2b; color: #ffab7a; }
 .buff-pill.vitality { border-color: #3ee87a; color: #8dffb3; }
 .buff-pill.counter { border-color: #ffe24a; color: #fff29a; background: rgba(140, 82, 12, 0.85); }
@@ -996,6 +1032,20 @@ body.camera-dragging #game-canvas {
 
 .act-ultimate.ready .btn-cd {
   display: none;
+}
+
+.act-grapple {
+  right: 176px;
+  bottom: 130px;
+  width: 50px;
+  height: 50px;
+  border-color: #28f5ff;
+  background: radial-gradient(circle, rgba(16, 128, 168, 0.85), rgba(10, 38, 62, 0.86));
+  box-shadow: 0 3px 12px rgba(40, 245, 255, 0.36);
+}
+
+.act-grapple .btn-main {
+  font-size: 7.5px;
 }
 
 .act-execute {
@@ -1682,6 +1732,7 @@ body.camera-dragging #game-canvas {
   .act-pounce { width: 52px; height: 52px; right: 68px; bottom: 72px; }
   .act-warcry { width: 46px; height: 46px; right: 132px; bottom: 66px; }
   .act-ultimate { width: 50px; height: 50px; right: 112px; bottom: 122px; }
+  .act-grapple { width: 44px; height: 44px; right: 164px; bottom: 118px; }
   .act-quickshot { width: 48px; height: 48px; right: 10px; bottom: 86px; }
   .act-dodge { width: 44px; height: 44px; right: 140px; bottom: 8px; }
   .act-execute { bottom: 144px; font-size: 10px; padding: 4px 10px; right: 8px; }

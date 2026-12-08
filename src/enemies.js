@@ -1634,6 +1634,62 @@ export class EnemyManager {
     return this.voidKing;
   }
 
+  spawnBountyWarlord(pos, audio) {
+    const spawnPos = pos ? pos.clone() : new THREE.Vector3(0, 0, -24);
+    spawnPos.y = 0;
+    const warlord = new Raider(
+      this.scene,
+      this.vfx,
+      this.world,
+      this.barContainer,
+      'miniboss',
+      spawnPos,
+      1,
+      '🎯 BOUNTY WARLORD',
+      0.85
+    );
+    warlord.isBounty = true;
+
+    const beaconGrp = new THREE.Group();
+    const skyBeam = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.24, 0.68, 34, 10, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: 0xff3b5c,
+        transparent: true,
+        opacity: 0.28,
+        side: THREE.DoubleSide,
+        depthWrite: false
+      })
+    );
+    skyBeam.position.y = 17;
+    const haloRing = new THREE.Mesh(
+      new THREE.RingGeometry(1.15, 1.55, 22),
+      new THREE.MeshBasicMaterial({
+        color: 0xffd24a,
+        transparent: true,
+        opacity: 0.85,
+        side: THREE.DoubleSide,
+        depthWrite: false
+      })
+    );
+    haloRing.rotation.x = -Math.PI / 2;
+    haloRing.position.y = 0.08;
+    const crownPrism = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.32, 0),
+      new THREE.MeshBasicMaterial({ color: 0xff3b5c })
+    );
+    crownPrism.position.y = 3.95;
+    beaconGrp.add(skyBeam, haloRing, crownPrism);
+    warlord.root.add(beaconGrp);
+    warlord.bountyBeacon = beaconGrp;
+
+    this.enemies.push(warlord);
+    this.vfx.spawnRing(spawnPos, { color: 0xff3b5c, startScale: 0.8, endScale: 6.2, duration: 0.65 });
+    this.vfx.spawnBurst(spawnPos.clone().add(new THREE.Vector3(0, 1.4, 0)), 22, 'crimson', 8.0);
+    audio?.playBossRedWarning?.();
+    return warlord;
+  }
+
   getAliveEnemies() {
     return this.enemies.filter((e) => e.isAlive());
   }
@@ -1738,6 +1794,10 @@ export class EnemyManager {
           callbacks,
           (shooter, tPos) => this._spawnFireOrb(shooter, tPos)
         );
+        if (e.isBounty && e.bountyBeacon) {
+          if (!e.isAlive()) e.bountyBeacon.visible = false;
+          else e.bountyBeacon.rotation.y += dt * 1.8;
+        }
         if (e.removed) {
           e.destroy();
           this.enemies.splice(i, 1);
@@ -1830,6 +1890,8 @@ export class EnemyManager {
       if (!e.isAlive()) continue;
       if (e.isVoidKing) {
         out.push({ x: e.position.x, z: e.position.z, kind: 'boss' });
+      } else if (e.isBounty) {
+        out.push({ x: e.position.x, z: e.position.z, kind: 'bounty' });
       } else {
         const firing = elapsed - (e.lastShotTime || -99) < 2.2;
         out.push({ x: e.position.x, z: e.position.z, kind: firing ? 'firing' : 'enemy' });

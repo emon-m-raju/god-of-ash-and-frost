@@ -408,7 +408,16 @@ export class Player {
     this.recallLine.visible = false;
     scene.add(this.recallLine);
 
+    const grappleGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]);
+    this.grappleLine = new THREE.Line(
+      grappleGeo,
+      new THREE.LineBasicMaterial({ color: 0xffd24a, transparent: true, opacity: 0.92 })
+    );
+    this.grappleLine.visible = false;
+    scene.add(this.grappleLine);
+
     this.bolts = [];
+    this.fireWaves = [];
     this.armory = { damageLevel: 0, vitalityLevel: 0, pounceLevel: 0, critLevel: 0 };
     this.reset();
   }
@@ -965,6 +974,41 @@ export class Player {
     this.bladeLeft.visible = false;
     this.leftForearm.add(this.bladeLeft);
 
+    // Super Weapon: Solar Inferno Greatsword (25s temporary radiant blade)
+    this.solarBladeMesh = new THREE.Group();
+    const solarGuard = new THREE.Mesh(
+      new THREE.BoxGeometry(0.42, 0.068, 0.08),
+      new THREE.MeshStandardMaterial({ color: 0xd98b26, metalness: 0.85, roughness: 0.25 })
+    );
+    solarGuard.position.set(0, -0.04, 0);
+    const solarBlade = new THREE.Mesh(
+      new THREE.BoxGeometry(0.115, 1.38, 0.028),
+      new THREE.MeshStandardMaterial({
+        color: 0xff6a1a,
+        emissive: 0xff4500,
+        emissiveIntensity: 0.65,
+        metalness: 0.72,
+        roughness: 0.22
+      })
+    );
+    solarBlade.position.set(0, -0.74, 0);
+    const solarCore = new THREE.Mesh(
+      new THREE.BoxGeometry(0.036, 1.24, 0.036),
+      new THREE.MeshBasicMaterial({ color: 0xffe484 })
+    );
+    solarCore.position.set(0, -0.72, 0);
+    const solarTip = new THREE.Mesh(
+      new THREE.ConeGeometry(0.085, 0.26, 4),
+      new THREE.MeshBasicMaterial({ color: 0xffb347 })
+    );
+    solarTip.rotation.x = Math.PI;
+    solarTip.position.set(0, -1.54, 0);
+    this.solarBladeMesh.add(solarGuard, solarBlade, solarCore, solarTip);
+    this.solarBladeMesh.position.set(0, -0.3, -0.06);
+    this.solarBladeMesh.rotation.x = -Math.PI * 0.46;
+    this.solarBladeMesh.visible = false;
+    this.rightForearm.add(this.solarBladeMesh);
+
     // 4. Articulated Legs: Seamless Lathe Thighs -> Knee Pivot -> Tall Strapped Boots with Upturned Toes
     const bootFootShape = new THREE.Shape();
     bootFootShape.moveTo(-0.04, 0);
@@ -1205,6 +1249,125 @@ export class Player {
     return true;
   }
 
+  equipSuperWeapon(kind, duration = 25) {
+    if (!['storm_cannon', 'solar_greatsword'].includes(kind)) return false;
+    this.superWeaponType = kind;
+    this.superWeaponTimer = Math.max(this.superWeaponTimer, duration);
+    this._syncWeaponMeshes();
+    this.audio.playUpgrade?.();
+    const isStorm = kind === 'storm_cannon';
+    this.vfx.spawnRing(this.root.position, { color: isStorm ? 0x28f5ff : 0xff7722, startScale: 0.6, endScale: 5.5, duration: 0.48 });
+    this.vfx.spawnBurst(this.root.position.clone().add(new THREE.Vector3(0, 1.35, 0)), 22, isStorm ? 'electric' : 'gold', 8.5);
+    this.vfx.spawnCallout(
+      this.root.position.clone().add(new THREE.Vector3(0, 2.55, 0)),
+      isStorm ? '⚡ STORM-ARC CANNON (25s)!' : '🔥 SOLAR INFERNO GREATSWORD (25s)!',
+      isStorm ? 'callout-parry' : 'callout-gold',
+      1.35
+    );
+    return true;
+  }
+
+  activateFeverOverdrive(duration = 10) {
+    if (!this.isAlive()) return false;
+    const fresh = this.feverTimer <= 0;
+    this.feverTimer = Math.max(this.feverTimer, duration);
+    this.heavyCooldown = 0;
+    this.pounceCooldown = 0;
+    this.dodgeCooldown = 0;
+    this.grappleCooldown = Math.min(this.grappleCooldown, 0.4);
+    this.vfx.spawnRing(this.root.position, { color: 0xffd24a, startScale: 0.6, endScale: 6.5, duration: 0.45 });
+    this.vfx.spawnBurst(this.root.position.clone().add(new THREE.Vector3(0, 1.35, 0)), 24, 'gold', 9.0);
+    if (fresh) {
+      this.audio.playWarCry?.();
+      this.vfx.spawnCallout(this.root.position.clone().add(new THREE.Vector3(0, 2.65, 0)), '🔥 FEVER OVERDRIVE!', 'callout-gold', 1.35);
+    }
+    return true;
+  }
+
+  triggerGrapple(target, aimTargetPoint, world, cameraYaw) {
+    if (!this.isAlive() || this.grappleCooldown > 0 || this.grappleTimer > 0) return false;
+    const p = this.root.position;
+    let ax = null;
+    let az = null;
+    let anchorY = 2.2;
+
+    if (target && target.isAlive()) {
+      const dx = target.position.x - p.x;
+      const dz = target.position.z - p.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist <= 22.0 && dist > 1.8) {
+        const stop = target.isBoss ? 2.6 : 1.75;
+        const moveD = Math.max(0.5, dist - stop);
+        ax = p.x + (dx / dist) * moveD;
+        az = p.z + (dz / dist) * moveD;
+        anchorY = target.isBoss ? 2.4 : 1.45;
+      }
+    }
+
+    if (ax === null && world?.colliders) {
+      const fwdX = -Math.sin(cameraYaw);
+      const fwdZ = -Math.cos(cameraYaw);
+      let bestScore = Infinity;
+      for (const c of world.colliders) {
+        const dx = c.x - p.x;
+        const dz = c.z - p.z;
+        const d = Math.hypot(dx, dz);
+        if (d < 4.5 || d > 22.0) continue;
+        const dot = (dx * fwdX + dz * fwdZ) / d;
+        if (dot < 0.32) continue;
+        const score = d - dot * 7.0;
+        if (score < bestScore) {
+          bestScore = score;
+          const stop = Math.max(0.5, d - (c.r || 1.2) - 0.85);
+          ax = p.x + (dx / d) * stop;
+          az = p.z + (dz / d) * stop;
+          anchorY = 2.8;
+        }
+      }
+    }
+
+    if (ax === null) {
+      const dist = 16.5;
+      ax = p.x - Math.sin(cameraYaw) * dist;
+      az = p.z - Math.cos(cameraYaw) * dist;
+      const rad = Math.hypot(ax, az);
+      if (rad > 60) {
+        ax = (ax / rad) * 60;
+        az = (az / rad) * 60;
+      }
+    }
+
+    this.grappleCooldown = 8.0;
+    this.grappleTimer = 0.34;
+    this.grappleStart.copy(p);
+    this.grappleEnd.set(ax, 0, az);
+    this.grappleAnchorY = anchorY;
+    this.grappleArcH = 4.6;
+    this.crouching = false;
+    this.launchAirborne = false;
+    this.shadowDashTimer = 0;
+    this.dodgeTimer = 0;
+    this.invulnTimer = Math.max(this.invulnTimer, 0.65);
+
+    const gdx = ax - p.x;
+    const gdz = az - p.z;
+    if (gdx * gdx + gdz * gdz > 0.01) {
+      this.yaw = Math.atan2(-gdx, -gdz);
+      this.root.rotation.y = this.yaw;
+    }
+
+    const posAttr = this.grappleLine.geometry.attributes.position;
+    posAttr.setXYZ(0, p.x, p.y + 1.35, p.z);
+    posAttr.setXYZ(1, ax, anchorY, az);
+    posAttr.needsUpdate = true;
+    this.grappleLine.visible = true;
+
+    this.audio.playAxeThrow?.();
+    this.vfx.spawnBurst(p.clone().add(new THREE.Vector3(0, 1.25, 0)), 10, 'gold', 6.5);
+    this.vfx.spawnRing(new THREE.Vector3(ax, 0.15, az), { color: 0xffd24a, startScale: 0.4, endScale: 2.8, duration: 0.34 });
+    return true;
+  }
+
   poseVictory(elapsed, daisPos) {
     this.root.position.set(daisPos.x + 0.45, 0.7, daisPos.z);
     this.yaw = 0;
@@ -1286,6 +1449,17 @@ export class Player {
     this.launchAirborne = false;
     this.launchVel = new THREE.Vector3();
     this.aerialSlamArmed = false;
+    this.grappleCooldown = 0;
+    this.grappleTimer = 0;
+    this.grappleStart = new THREE.Vector3();
+    this.grappleEnd = new THREE.Vector3();
+    this.grappleAnchorY = 2.0;
+    this.grappleArcH = 4.6;
+    if (this.grappleLine) this.grappleLine.visible = false;
+    this.superWeaponType = null;
+    this.superWeaponTimer = 0;
+    this.feverTimer = 0;
+    this.lastAttackedTarget = null;
     this.counterTimer = 0;
     this.overchargeTimer = 0;
     this.swiftnessTimer = 0;
@@ -1320,6 +1494,7 @@ export class Player {
     this.companion?.reset(this.root.position);
 
     this._clearBolts();
+    this._clearFireWaves();
     this.walkPhase = 0;
     this.breathPhase = 0;
     this.isMoving = false;
@@ -1332,6 +1507,11 @@ export class Player {
   _clearBolts() {
     for (const b of this.bolts) this.scene.remove(b.mesh);
     this.bolts = [];
+  }
+
+  _clearFireWaves() {
+    for (const w of this.fireWaves) this.scene.remove(w.mesh);
+    this.fireWaves = [];
   }
 
   get position() {
@@ -1372,11 +1552,14 @@ export class Player {
   }
 
   _syncWeaponMeshes() {
-    this.cleaverMesh.visible = this.activeSlot === 1;
-    this.crossbowMesh.visible = this.activeSlot === 1;
-    this.axeInHand.visible = this.activeSlot === 2 && this.axeState === 'held';
-    this.bladeRight.visible = this.activeSlot === 3;
-    this.bladeLeft.visible = this.activeSlot === 3;
+    const hasSolar = this.superWeaponType === 'solar_greatsword' && this.superWeaponTimer > 0;
+    const hasStorm = this.superWeaponType === 'storm_cannon' && this.superWeaponTimer > 0;
+    this.cleaverMesh.visible = !hasSolar && this.activeSlot === 1;
+    this.crossbowMesh.visible = this.activeSlot === 1 || hasStorm;
+    this.axeInHand.visible = !hasSolar && this.activeSlot === 2 && this.axeState === 'held';
+    this.bladeRight.visible = !hasSolar && this.activeSlot === 3;
+    this.bladeLeft.visible = !hasSolar && this.activeSlot === 3;
+    if (this.solarBladeMesh) this.solarBladeMesh.visible = hasSolar;
   }
 
   equipArmor(level) {
@@ -1592,7 +1775,14 @@ export class Player {
   }
 
   _fireQuickBolt(cameraYaw, aimTargetPoint, autoShotTarget) {
-    const atkSpdMul = (this.overchargeTimer > 0 ? 1.5 : 1.0) * (this.warCryTimer > 0 ? 1.4 : 1.0) * (this.ultBuffTimer > 0 ? 1.35 : 1.0);
+    const isStorm = this.superWeaponType === 'storm_cannon' && this.superWeaponTimer > 0;
+    const feverMul = this.feverTimer > 0 ? 1.45 : 1.0;
+    const atkSpdMul =
+      (this.overchargeTimer > 0 ? 1.5 : 1.0) *
+      (this.warCryTimer > 0 ? 1.4 : 1.0) *
+      (this.ultBuffTimer > 0 ? 1.35 : 1.0) *
+      (isStorm ? 1.55 : 1.0) *
+      feverMul;
     this.fireCooldown = 0.24 / atkSpdMul;
 
     let targetPos = aimTargetPoint;
@@ -1603,6 +1793,7 @@ export class Player {
       if (Math.hypot(dx, dz) <= 32) {
         this.yaw = Math.atan2(-dx, -dz);
         lockTarget = autoShotTarget;
+        this.lastAttackedTarget = autoShotTarget;
         // If Void King has orbiting Shield Crystals in Phase 2, lock onto the active crystal!
         const activeCrystal = autoShotTarget.getNearestCrystal?.(this.root.position);
         if (activeCrystal) {
@@ -1628,8 +1819,9 @@ export class Player {
     );
     const dir = _toTarget.subVectors(targetPos, muzzle).normalize();
 
-    const boltColor =
-      this.activeGem === 'frost'
+    const boltColor = isStorm
+      ? 0x8cf4ff
+      : this.activeGem === 'frost'
         ? 0x3ee8ff
         : this.activeGem === 'lightning'
           ? 0xa882ff
@@ -1637,7 +1829,7 @@ export class Player {
             ? 0xff3658
             : 0x28f5ff;
     const mesh = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.036, 0.036, 0.95, 6),
+      new THREE.CylinderGeometry(isStorm ? 0.056 : 0.036, isStorm ? 0.056 : 0.036, isStorm ? 1.18 : 0.95, 6),
       new THREE.MeshBasicMaterial({ color: boltColor })
     );
     mesh.rotation.x = Math.PI / 2;
@@ -1647,20 +1839,25 @@ export class Player {
     grp.lookAt(_pTmp2.copy(muzzle).add(dir));
     this.scene.add(grp);
 
-    const buffDmgMul = (this.overchargeTimer > 0 ? 1.25 : 1.0) * (this.furyTimer > 0 ? 1.35 : 1.0) * (this.warCryTimer > 0 ? 1.3 : 1.0);
+    const buffDmgMul =
+      (this.overchargeTimer > 0 ? 1.25 : 1.0) *
+      (this.furyTimer > 0 ? 1.35 : 1.0) *
+      (this.warCryTimer > 0 ? 1.3 : 1.0) *
+      (isStorm ? 1.38 : 1.0);
     const baseDmg = 78 * this.dmgMult * buffDmgMul * (1 + (this.weaponTier - 1) * 0.2);
     const { dmg, isCrit } = this.rollDamage(baseDmg);
     this.bolts.push({
       mesh: grp,
       pos: muzzle,
-      vel: dir.multiplyScalar(82),
+      vel: dir.multiplyScalar(isStorm ? 94 : 82),
       dmg,
       isCrit,
+      isStormArc: isStorm,
       target: lockTarget,
       life: 1.25
     });
     this.audio.playRifleShot?.();
-    this.vfx.spawnBurst(muzzle, 5, 'cyan', 4.5, 2);
+    this.vfx.spawnBurst(muzzle, isStorm ? 7 : 5, isStorm ? 'electric' : 'cyan', 4.5, 2);
     return true;
   }
 
@@ -1679,14 +1876,16 @@ export class Player {
     }
 
     this.addUltCharge(dt * 1.4);
-    if (this.fireCooldown > 0) this.fireCooldown -= dt;
-    if (this.dodgeCooldown > 0) this.dodgeCooldown -= dt;
+    const feverCdMul = this.feverTimer > 0 ? 3.5 : 1.0;
+    if (this.fireCooldown > 0) this.fireCooldown -= dt * (this.feverTimer > 0 ? 1.4 : 1.0);
+    if (this.dodgeCooldown > 0) this.dodgeCooldown = Math.max(0, this.dodgeCooldown - dt * feverCdMul);
     if (this.invulnTimer > 0) this.invulnTimer -= dt;
     if (this.damageCooldown > 0) this.damageCooldown -= dt;
     if (this.meleeResetTimer > 0) this.meleeResetTimer -= dt;
-    if (this.heavyCooldown > 0) this.heavyCooldown = Math.max(0, this.heavyCooldown - dt);
-    if (this.pounceCooldown > 0) this.pounceCooldown = Math.max(0, this.pounceCooldown - dt);
-    if (this.warCryCooldown > 0) this.warCryCooldown = Math.max(0, this.warCryCooldown - dt);
+    if (this.heavyCooldown > 0) this.heavyCooldown = Math.max(0, this.heavyCooldown - dt * feverCdMul);
+    if (this.pounceCooldown > 0) this.pounceCooldown = Math.max(0, this.pounceCooldown - dt * feverCdMul);
+    if (this.grappleCooldown > 0) this.grappleCooldown = Math.max(0, this.grappleCooldown - dt * feverCdMul);
+    if (this.warCryCooldown > 0) this.warCryCooldown = Math.max(0, this.warCryCooldown - dt * feverCdMul);
     if (this.warCryTimer > 0) this.warCryTimer = Math.max(0, this.warCryTimer - dt);
     if (this.warCryAnimTimer > 0) this.warCryAnimTimer = Math.max(0, this.warCryAnimTimer - dt);
     if (this.ultBuffTimer > 0) this.ultBuffTimer = Math.max(0, this.ultBuffTimer - dt);
@@ -1695,6 +1894,14 @@ export class Player {
     if (this.overchargeTimer > 0) this.overchargeTimer = Math.max(0, this.overchargeTimer - dt);
     if (this.swiftnessTimer > 0) this.swiftnessTimer = Math.max(0, this.swiftnessTimer - dt);
     if (this.furyTimer > 0) this.furyTimer = Math.max(0, this.furyTimer - dt);
+    if (this.feverTimer > 0) this.feverTimer = Math.max(0, this.feverTimer - dt);
+    if (this.superWeaponTimer > 0) {
+      this.superWeaponTimer = Math.max(0, this.superWeaponTimer - dt);
+      if (this.superWeaponTimer <= 0) {
+        this.superWeaponType = null;
+        this._syncWeaponMeshes();
+      }
+    }
     if (this.vitalityBuffTimer > 0) {
       this.vitalityBuffTimer = Math.max(0, this.vitalityBuffTimer - dt);
       this.regenTick += dt;
@@ -1715,13 +1922,23 @@ export class Player {
           : this.activeGem === 'vampiric'
             ? 0xff3658
             : 0xffd24a;
-    const hasAura = this.overchargeTimer > 0 || Boolean(this.activeGem);
-    this.cleaverAura.visible = hasAura && this.activeSlot === 1;
+    const hasSolar = this.superWeaponType === 'solar_greatsword' && this.superWeaponTimer > 0;
+    const hasAura = this.overchargeTimer > 0 || this.feverTimer > 0 || hasSolar || Boolean(this.activeGem);
+    this.cleaverAura.visible = hasAura && this.activeSlot === 1 && !hasSolar;
     if (hasAura) {
-      this.cleaverAuraMat.color.setHex(this.overchargeTimer > 0 && !this.activeGem ? 0xffd24a : gemCol);
+      this.cleaverAuraMat.color.setHex(this.feverTimer > 0 || (this.overchargeTimer > 0 && !this.activeGem) ? 0xffd24a : gemCol);
       this.cleaverAuraMat.opacity = 0.34 + Math.sin(elapsed * 14) * 0.14;
-      if (Math.random() < 0.3) {
-        const sparkKind = this.activeGem === 'frost' ? 'frost' : this.activeGem === 'lightning' ? 'electric' : this.activeGem === 'vampiric' ? 'crimson' : 'gold';
+      if (Math.random() < (this.feverTimer > 0 ? 0.55 : 0.3)) {
+        const sparkKind =
+          hasSolar
+            ? 'gold'
+            : this.activeGem === 'frost'
+              ? 'frost'
+              : this.activeGem === 'lightning'
+                ? 'electric'
+                : this.activeGem === 'vampiric'
+                  ? 'crimson'
+                  : 'gold';
         this.vfx.spawnBurst(this.root.position.clone().add(new THREE.Vector3(0, 1.35, 0)), 1, sparkKind, 2.8, 2);
       }
     }
@@ -1777,7 +1994,40 @@ export class Player {
     this.isMoving = hasMove;
     this.isSprinting = Boolean(input.sprint) && hasMove && !this.crouching;
 
-    if (this.launchAirborne) {
+    if (this.grappleTimer > 0) {
+      this.grappleTimer = Math.max(0, this.grappleTimer - dt);
+      const t = 1 - this.grappleTimer / 0.34;
+      this.root.position.lerpVectors(this.grappleStart, this.grappleEnd, t);
+      this.root.position.y = Math.sin(t * Math.PI) * this.grappleArcH;
+      this.vy = 0;
+      this.isGrounded = false;
+      const posAttr = this.grappleLine.geometry.attributes.position;
+      posAttr.setXYZ(0, this.root.position.x, this.root.position.y + 1.35, this.root.position.z);
+      posAttr.setXYZ(1, this.grappleEnd.x, this.grappleAnchorY, this.grappleEnd.z);
+      posAttr.needsUpdate = true;
+      if (Math.random() < 0.7) {
+        this.vfx.spawnBurst(this.root.position.clone().add(new THREE.Vector3(0, 1.0, 0)), 1, 'gold', 5.0, 2);
+      }
+      if (this.grappleTimer <= 0) {
+        this.root.position.y = 0;
+        this.isGrounded = true;
+        this.grappleLine.visible = false;
+        const slamMul =
+          this.dmgMult *
+          (this.overchargeTimer > 0 ? 1.25 : 1.0) *
+          (this.warCryTimer > 0 ? 1.3 : 1.0) *
+          (this.feverTimer > 0 ? 1.2 : 1.0) *
+          (1 + (this.weaponTier - 1) * 0.2);
+        const slamDmg = Math.round(135 * slamMul);
+        this.vfx.spawnRing(this.root.position, { color: 0xffd24a, startScale: 0.6, endScale: 6.2, duration: 0.44 });
+        this.vfx.spawnRing(this.root.position, { color: 0x28f5ff, startScale: 0.4, endScale: 5.0, duration: 0.36 });
+        this.vfx.spawnBurst(this.root.position.clone().add(new THREE.Vector3(0, 0.6, 0)), 22, 'gold', 8.5);
+        this.vfx.spawnCallout(this.root.position.clone().add(new THREE.Vector3(0, 2.25, 0)), 'GRAPPLE METEOR SLAM!', 'callout-parry', 1.05);
+        this.audio.playHeavySlam?.();
+        events.aerialSlam = { range: 6.2, dmg: slamDmg, pos: this.root.position.clone() };
+        events.hitStop = Math.max(events.hitStop, 0.04);
+      }
+    } else if (this.launchAirborne) {
       this.root.position.addScaledVector(this.launchVel, dt);
       if (hasMove) this.root.position.addScaledVector(_move, 5.2 * dt);
       this.yaw += shortestAngleDiff(this.yaw, Math.atan2(-this.launchVel.x, -this.launchVel.z)) * Math.min(1, dt * 8);
@@ -1813,7 +2063,7 @@ export class Player {
         this.root.position.addScaledVector(this.lungeDir, this.lungeSpeed * dt);
       }
     } else if (hasMove) {
-      const swiftMul = this.swiftnessTimer > 0 ? 1.28 : 1.0;
+      const swiftMul = (this.swiftnessTimer > 0 ? 1.28 : 1.0) * (this.feverTimer > 0 ? 1.45 : 1.0);
       const spd = (this.isSprinting ? 10.6 : this.crouching ? 4.8 : 8.2) * swiftMul;
       this.root.position.addScaledVector(_move, spd * dt);
       const faceTarget = this.meleeTimer > 0 || input.quickShot;
@@ -1823,24 +2073,26 @@ export class Player {
       }
     }
 
-    this.vy -= 22.0 * dt;
-    this.root.position.y += this.vy * dt;
-    if (this.root.position.y <= 0) {
-      this.root.position.y = 0;
-      this.vy = 0;
-      this.isGrounded = true;
-      if (this.launchAirborne) {
-        this.launchAirborne = false;
-        const slamMul = this.dmgMult * (this.overchargeTimer > 0 ? 1.25 : 1.0) * (this.warCryTimer > 0 ? 1.3 : 1.0) * (1 + (this.weaponTier - 1) * 0.2);
-        const slamDmg = Math.round((this.aerialSlamArmed ? 135 : 92) * slamMul);
-        this.aerialSlamArmed = false;
-        this.vfx.spawnRing(this.root.position, { color: 0xffd24a, startScale: 0.6, endScale: 6.2, duration: 0.44 });
-        this.vfx.spawnRing(this.root.position, { color: 0x28f5ff, startScale: 0.4, endScale: 5.0, duration: 0.36 });
-        this.vfx.spawnBurst(this.root.position.clone().add(new THREE.Vector3(0, 0.6, 0)), 22, 'cyan', 8.5);
-        this.vfx.spawnCallout(this.root.position.clone().add(new THREE.Vector3(0, 2.2, 0)), 'AERIAL METEOR SLAM!', 'callout-parry', 1.05);
-        this.audio.playHeavySlam?.();
-        events.aerialSlam = { range: 6.2, dmg: slamDmg, pos: this.root.position.clone() };
-        events.hitStop = Math.max(events.hitStop, 0.04);
+    if (this.grappleTimer <= 0) {
+      this.vy -= 22.0 * dt;
+      this.root.position.y += this.vy * dt;
+      if (this.root.position.y <= 0) {
+        this.root.position.y = 0;
+        this.vy = 0;
+        this.isGrounded = true;
+        if (this.launchAirborne) {
+          this.launchAirborne = false;
+          const slamMul = this.dmgMult * (this.overchargeTimer > 0 ? 1.25 : 1.0) * (this.warCryTimer > 0 ? 1.3 : 1.0) * (1 + (this.weaponTier - 1) * 0.2);
+          const slamDmg = Math.round((this.aerialSlamArmed ? 135 : 92) * slamMul);
+          this.aerialSlamArmed = false;
+          this.vfx.spawnRing(this.root.position, { color: 0xffd24a, startScale: 0.6, endScale: 6.2, duration: 0.44 });
+          this.vfx.spawnRing(this.root.position, { color: 0x28f5ff, startScale: 0.4, endScale: 5.0, duration: 0.36 });
+          this.vfx.spawnBurst(this.root.position.clone().add(new THREE.Vector3(0, 0.6, 0)), 22, 'cyan', 8.5);
+          this.vfx.spawnCallout(this.root.position.clone().add(new THREE.Vector3(0, 2.2, 0)), 'AERIAL METEOR SLAM!', 'callout-parry', 1.05);
+          this.audio.playHeavySlam?.();
+          events.aerialSlam = { range: 6.2, dmg: slamDmg, pos: this.root.position.clone() };
+          events.hitStop = Math.max(events.hitStop, 0.04);
+        }
       }
     }
 
@@ -1855,6 +2107,10 @@ export class Player {
       }
     }
 
+    if (input.grapple && this.grappleCooldown <= 0 && this.dodgeTimer <= 0 && this.grappleTimer <= 0) {
+      this.triggerGrapple(autoTarget || autoShotTarget, aimTargetPoint, world, cameraYaw);
+    }
+
     if (input.warCry && this.warCryCooldown <= 0) {
       this.triggerWarCry();
     }
@@ -1867,7 +2123,11 @@ export class Player {
       events.firedBolt = this._fireQuickBolt(cameraYaw, aimTargetPoint, autoShotTarget || autoTarget);
     }
 
-    const atkSpeedMul = (this.overchargeTimer > 0 ? 1.5 : 1.0) * (this.warCryTimer > 0 ? 1.4 : 1.0) * (this.ultBuffTimer > 0 ? 1.35 : 1.0);
+    const atkSpeedMul =
+      (this.overchargeTimer > 0 ? 1.5 : 1.0) *
+      (this.warCryTimer > 0 ? 1.4 : 1.0) *
+      (this.ultBuffTimer > 0 ? 1.35 : 1.0) *
+      (this.feverTimer > 0 ? 1.45 : 1.0);
 
     if (input.heavy && this.heavyCooldown <= 0 && this.dodgeTimer <= 0) {
       this.heavyCooldown = this.heavyMaxCooldown / atkSpeedMul;
@@ -1929,7 +2189,13 @@ export class Player {
       this.meleeTimer -= dt;
       if (!this.meleeHitFired && this.meleeTimer <= this.meleeDuration * 0.62) {
         this.meleeHitFired = true;
-        const buffDmgMul = (this.overchargeTimer > 0 ? 1.25 : 1.0) * (this.furyTimer > 0 ? 1.35 : 1.0) * (this.warCryTimer > 0 ? 1.3 : 1.0);
+        if (autoTarget && autoTarget.isAlive()) this.lastAttackedTarget = autoTarget;
+        const isSolar = this.superWeaponType === 'solar_greatsword' && this.superWeaponTimer > 0;
+        const buffDmgMul =
+          (this.overchargeTimer > 0 ? 1.25 : 1.0) *
+          (this.furyTimer > 0 ? 1.35 : 1.0) *
+          (this.warCryTimer > 0 ? 1.3 : 1.0) *
+          (isSolar ? 1.45 : 1.0);
         const tierMul = this.dmgMult * buffDmgMul * (1 + (this.weaponTier - 1) * 0.2);
         const fwdX = -Math.sin(this.yaw);
         const fwdZ = -Math.cos(this.yaw);
@@ -1943,7 +2209,7 @@ export class Player {
             dmg: Math.round(202 * tierMul * 1.65),
             isCrit: true,
             isCounter: true,
-            range: 5.0,
+            range: isSolar ? 5.5 : 5.0,
             arcDot: -1.0,
             heavy: true,
             breaksGuard: true,
@@ -1952,15 +2218,16 @@ export class Player {
             fwdX,
             fwdZ
           };
+          if (isSolar) this._spawnFireWave(fwdX, fwdZ, Math.round(105 * tierMul));
         } else if (this.meleeKind === 'heavy') {
-          this.vfx.spawnSlashArc(this.root.position, this.yaw, 0.14, 0x28f5ff, 1.85, false);
-          this.vfx.spawnSlashArc(this.root.position, this.yaw, -0.18, 0xff2e4c, 1.85, true);
-          this.vfx.spawnRing(this.root.position, { color: 0x28f5ff, startScale: 0.6, endScale: 4.4, duration: 0.32 });
+          this.vfx.spawnSlashArc(this.root.position, this.yaw, 0.14, isSolar ? 0xff7722 : 0x28f5ff, 1.85, false);
+          this.vfx.spawnSlashArc(this.root.position, this.yaw, -0.18, isSolar ? 0xffd24a : 0xff2e4c, 1.85, true);
+          this.vfx.spawnRing(this.root.position, { color: isSolar ? 0xff7722 : 0x28f5ff, startScale: 0.6, endScale: 4.4, duration: 0.32 });
           const { dmg, isCrit } = this.rollDamage(138 * tierMul);
           events.meleeHit = {
             dmg,
             isCrit,
-            range: 4.6,
+            range: isSolar ? 5.3 : 4.6,
             arcDot: -1.0,
             heavy: true,
             breaksGuard: true,
@@ -1969,30 +2236,37 @@ export class Player {
             fwdX,
             fwdZ
           };
+          if (isSolar) this._spawnFireWave(fwdX, fwdZ, Math.round(92 * tierMul));
         } else {
           const isSlot1 = this.activeSlot === 1;
           const isBlades = this.activeSlot === 3;
           const table = isSlot1 ? [72, 78, 88, 114] : isBlades ? [69, 72, 78, 102] : [105, 114, 141];
           const base = table[Math.min(table.length - 1, Math.max(0, this.meleeStep - 1))];
           const isFinisherStep = this.meleeStep === (isSlot1 || isBlades ? 4 : 3);
-          const color = this.overchargeTimer > 0 || this.ultBuffTimer > 0 ? 0xffd24a : this.meleeStep % 2 === 0 ? 0xff2e4c : 0x28f5ff;
+          const color = isSolar
+            ? (this.meleeStep % 2 === 0 ? 0xff5522 : 0xffd24a)
+            : this.overchargeTimer > 0 || this.ultBuffTimer > 0
+              ? 0xffd24a
+              : this.meleeStep % 2 === 0
+                ? 0xff2e4c
+                : 0x28f5ff;
 
           this.vfx.spawnSlashArc(
             this.root.position,
             this.yaw,
             this.meleeStep % 2 === 0 ? -0.24 : 0.24,
             color,
-            isFinisherStep ? 1.65 : 1.38,
+            (isFinisherStep ? 1.65 : 1.38) * (isSolar ? 1.2 : 1.0),
             this.meleeStep % 2 === 0
           );
           if (isFinisherStep) {
-            this.vfx.spawnRing(this.root.position, { color: 0x28f5ff, startScale: 0.4, endScale: 3.0, duration: 0.26 });
+            this.vfx.spawnRing(this.root.position, { color: isSolar ? 0xff7722 : 0x28f5ff, startScale: 0.4, endScale: 3.0, duration: 0.26 });
           }
           const { dmg, isCrit } = this.rollDamage(base * tierMul);
           events.meleeHit = {
             dmg,
             isCrit,
-            range: isBlades ? 4.1 : isSlot1 ? 3.9 : 3.8,
+            range: isSolar ? 5.1 : isBlades ? 4.1 : isSlot1 ? 3.9 : 3.8,
             arcDot: -0.35,
             heavy: isFinisherStep || !isSlot1,
             breaksGuard: false,
@@ -2001,11 +2275,13 @@ export class Player {
             fwdX,
             fwdZ
           };
+          if (isSolar) this._spawnFireWave(fwdX, fwdZ, Math.round(78 * tierMul));
         }
       }
     }
 
     this._updateBolts(dt, world, enemies, callbacks);
+    this._updateFireWaves(dt, world, enemies, callbacks);
     events.axeCaught = this._updateWorldAxe(dt, world, enemies, callbacks);
     this._animate(dt, input.quickShot, autoTarget || autoShotTarget, elapsed);
 
@@ -2065,7 +2341,8 @@ export class Player {
           if (dx * dx + dz * dz < hitR * hitR && b.pos.y >= e.position.y && b.pos.y <= e.position.y + (e.isBoss ? 4.3 : 2.5)) {
             const headMinY = e.position.y + (e.isBoss ? 3.05 : 1.52);
             const isHeadshot = b.pos.y >= headMinY;
-            callbacks?.onBoltHitEnemy?.(e, b.dmg * (isHeadshot ? 2.2 : 1), isHeadshot || b.isCrit, b.pos);
+            this.lastAttackedTarget = e;
+            callbacks?.onBoltHitEnemy?.(e, b.dmg * (isHeadshot ? 2.2 : 1), isHeadshot || b.isCrit, b.pos, Boolean(b.isStormArc));
             hit = true;
             break;
           }
@@ -2075,6 +2352,66 @@ export class Player {
       if (hit) {
         this.scene.remove(b.mesh);
         this.bolts.splice(i, 1);
+      }
+    }
+  }
+
+  _spawnFireWave(fwdX, fwdZ, dmg) {
+    const grp = new THREE.Group();
+    const arc = new THREE.Mesh(
+      new THREE.TorusGeometry(1.15, 0.14, 6, 14, Math.PI * 0.82),
+      new THREE.MeshBasicMaterial({ color: 0xff7722, transparent: true, opacity: 0.92 })
+    );
+    arc.rotation.x = Math.PI / 2;
+    arc.rotation.z = -Math.PI * 0.91;
+    const core = new THREE.Mesh(
+      new THREE.TorusGeometry(1.05, 0.07, 5, 12, Math.PI * 0.72),
+      new THREE.MeshBasicMaterial({ color: 0xffe484 })
+    );
+    core.rotation.x = Math.PI / 2;
+    core.rotation.z = -Math.PI * 0.86;
+    grp.add(arc, core);
+    grp.position.set(this.root.position.x + fwdX * 1.1, 0.38, this.root.position.z + fwdZ * 1.1);
+    grp.rotation.y = Math.atan2(-fwdX, -fwdZ);
+    this.scene.add(grp);
+    this.fireWaves.push({
+      mesh: grp,
+      pos: grp.position.clone(),
+      vel: new THREE.Vector3(fwdX * 22, 0, fwdZ * 22),
+      dmg,
+      life: 0.68,
+      hitSet: new Set()
+    });
+  }
+
+  _updateFireWaves(dt, world, enemies, callbacks) {
+    for (let i = this.fireWaves.length - 1; i >= 0; i--) {
+      const w = this.fireWaves[i];
+      w.life -= dt;
+      w.pos.addScaledVector(w.vel, dt);
+      w.mesh.position.copy(w.pos);
+      const scale = 1.0 + (0.68 - w.life) * 1.35;
+      w.mesh.scale.set(scale, 1, scale);
+      if (Math.random() < 0.55) {
+        this.vfx.spawnBurst(w.pos, 1, 'gold', 3.5, 2);
+      }
+
+      world.hitBarrelPoint?.(w.pos, this.vfx, enemies, this.audio, callbacks?.onBarrelEnemyHit);
+      for (const e of enemies) {
+        if (!e.isAlive() || w.hitSet.has(e)) continue;
+        const dx = e.position.x - w.pos.x;
+        const dz = e.position.z - w.pos.z;
+        const hitR = (e.isBoss ? 2.5 : 1.75) * scale;
+        if (dx * dx + dz * dz <= hitR * hitR) {
+          w.hitSet.add(e);
+          this.lastAttackedTarget = e;
+          callbacks?.onFireWaveHitEnemy?.(e, w.dmg, w.pos);
+        }
+      }
+
+      if (w.life <= 0) {
+        this.scene.remove(w.mesh);
+        this.fireWaves.splice(i, 1);
       }
     }
   }

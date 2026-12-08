@@ -26,6 +26,8 @@ const dom = {
   streakBanner: $('streak-banner'),
   zoneWarning: $('zone-warning'),
   damageVignette: $('damage-vignette'),
+  feverVignette: $('fever-vignette'),
+  petLevelBadge: $('pet-level-badge'),
 
   bossHud: $('boss-hud'),
   bossName: $('boss-name'),
@@ -46,6 +48,7 @@ const dom = {
   pounceCd: $('pounce-cd'),
   warCryCd: $('warcry-cd'),
   ultPct: $('ult-pct'),
+  grappleCd: $('grapple-cd'),
 
   upgradeDrawer: $('upgrade-drawer'),
   drawerShards: $('drawer-shards'),
@@ -93,6 +96,7 @@ const dom = {
     btnPounce: $('btn-pounce'),
     btnWarCry: $('btn-warcry'),
     btnUltimate: $('btn-ultimate'),
+    btnGrapple: $('btn-grapple'),
     btnQuickShot: $('btn-quickshot'),
     btnDodge: $('btn-dodge'),
     btnExecute: $('btn-execute'),

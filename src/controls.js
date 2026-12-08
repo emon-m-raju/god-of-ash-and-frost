@@ -47,6 +47,7 @@ export class Controls {
       pounce: false,
       warCry: false,
       ultimate: false,
+      grapple: false,
       quickShotTap: false,
       dodge: false,
       execute: false,
@@ -90,12 +91,15 @@ export class Controls {
       } else if (e.code === 'KeyG') {
         e.preventDefault();
         this.actions.ultimate = true;
+      } else if (e.code === 'KeyT') {
+        e.preventDefault();
+        this.actions.grapple = true;
       } else if (e.code === 'KeyR' || e.code === 'Digit2') {
         this.actions.quickShotTap = true;
       } else if (e.code === 'Space' || e.code === 'AltLeft' || e.code === 'AltRight') {
         e.preventDefault();
         this.actions.dodge = true;
-      } else if (e.code === 'Digit4' || e.code === 'KeyT') {
+      } else if (e.code === 'Digit4') {
         this.actions.execute = true;
       } else if (e.code === 'KeyH' || e.code === 'Digit3') {
         this.actions.medkit = true;
@@ -383,6 +387,7 @@ export class Controls {
     this._bindTapButton(this.ui.btnPounce, () => { this.actions.pounce = true; });
     this._bindTapButton(this.ui.btnWarCry, () => { this.actions.warCry = true; });
     this._bindTapButton(this.ui.btnUltimate, () => { this.actions.ultimate = true; });
+    this._bindTapButton(this.ui.btnGrapple, () => { this.actions.grapple = true; });
     this._bindTapButton(this.ui.btnDodge, () => { this.actions.dodge = true; });
     this._bindTapButton(this.ui.btnExecute, () => { this.actions.execute = true; });
     this._bindTapButton(this.ui.btnMedkit, () => { this.actions.medkit = true; });
@@ -430,6 +435,7 @@ export class Controls {
       pounce: this.actions.pounce,
       warCry: this.actions.warCry,
       ultimate: this.actions.ultimate,
+      grapple: this.actions.grapple,
       quickShot: this.quickShotHeld || this.actions.quickShotTap || this.keys.has('KeyR') || this.keys.has('Digit2'),
       dodge: this.actions.dodge,
       execute: this.actions.execute,
@@ -449,6 +455,7 @@ export class Controls {
     this.actions.pounce = false;
     this.actions.warCry = false;
     this.actions.ultimate = false;
+    this.actions.grapple = false;
     this.actions.quickShotTap = false;
     this.actions.dodge = false;
     this.actions.execute = false;

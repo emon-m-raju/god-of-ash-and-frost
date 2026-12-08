@@ -1,4 +1,4 @@
-const CACHE_NAME = 'last-guardian-v1';
+const CACHE_NAME = 'last-guardian-v2';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -73,3 +73,4 @@ self.addEventListener('fetch', (event) => {
     );
   }
 });
+

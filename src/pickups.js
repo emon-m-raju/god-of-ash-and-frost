@@ -69,6 +69,26 @@ const LOOT_DEFS = {
     color: 0x3ef58a,
     ringColor: 0x4bff9c,
     calloutClass: 'callout-heal'
+  },
+  super_storm: {
+    label: 'STORM-ARC CANNON (25s)!',
+    color: 0x56f0ff,
+    ringColor: 0x28d6ff,
+    calloutClass: 'callout-parry',
+    superWeapon: 'storm_cannon'
+  },
+  super_solar: {
+    label: 'SOLAR GREATSWORD (25s)!',
+    color: 0xff6b22,
+    ringColor: 0xffd24a,
+    calloutClass: 'callout-gold',
+    superWeapon: 'solar_greatsword'
+  },
+  mega_chest: {
+    label: 'BOUNTY MEGA CHEST!',
+    color: 0xffd24a,
+    ringColor: 0xff3b66,
+    calloutClass: 'callout-gold'
   }
 };
 
@@ -118,13 +138,13 @@ export class LootManager {
     const cycle = [
       'medkit',
       'gem_frost',
+      'super_storm',
       'armor1',
-      'ammo',
       'gem_lightning',
       'armor2',
+      'super_solar',
       'upgrade',
       'gem_vampiric',
-      'ammo',
       'armor3'
     ];
     spawnPoints.forEach((sp, idx) => {
@@ -147,13 +167,88 @@ export class LootManager {
     }
     const roll = Math.random();
     let type = 'ammo';
-    if (roll < 0.28) type = 'medkit';
-    else if (roll < 0.50) type = 'ammo';
-    else if (roll < 0.66) type = 'armor2';
-    else if (roll < 0.78) type = 'upgrade';
-    else if (roll < 0.94) type = gemList[Math.floor(Math.random() * gemList.length)];
+    if (roll < 0.24) type = 'medkit';
+    else if (roll < 0.42) type = 'ammo';
+    else if (roll < 0.56) type = 'armor2';
+    else if (roll < 0.68) type = 'upgrade';
+    else if (roll < 0.84) type = gemList[Math.floor(Math.random() * gemList.length)];
+    else if (roll < 0.94) type = Math.random() < 0.5 ? 'super_storm' : 'super_solar';
     else type = 'armor3';
     this.spawnCrate(pos, type);
+  }
+
+  spawnMegaChest(pos, audio) {
+    const def = LOOT_DEFS.mega_chest;
+    const root = new THREE.Group();
+    root.position.set(pos.x, 0, pos.z);
+
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(1.05, 1.5, 24),
+      new THREE.MeshBasicMaterial({
+        color: 0xffd24a,
+        transparent: true,
+        opacity: 0.9,
+        side: THREE.DoubleSide,
+        depthWrite: false
+      })
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.08;
+    root.add(ring);
+
+    const tallBeacon = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.35, 0.85, 36, 12, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: 0xff4a6e,
+        transparent: true,
+        opacity: 0.32,
+        side: THREE.DoubleSide,
+        depthWrite: false
+      })
+    );
+    tallBeacon.position.y = 18;
+    root.add(tallBeacon);
+
+    const crateGroup = new THREE.Group();
+    crateGroup.position.y = 0.68;
+    const chestBody = new THREE.Mesh(
+      new THREE.BoxGeometry(1.28, 0.86, 1.0),
+      new THREE.MeshStandardMaterial({
+        color: 0xd99b26,
+        emissive: new THREE.Color(0xff5a1f),
+        emissiveIntensity: 0.48,
+        roughness: 0.26,
+        metalness: 0.72
+      })
+    );
+    chestBody.castShadow = true;
+    const trim = new THREE.Mesh(
+      new THREE.BoxGeometry(1.34, 0.16, 1.06),
+      new THREE.MeshBasicMaterial({ color: 0xff4a6e })
+    );
+    const coreOrb = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.32, 0),
+      new THREE.MeshBasicMaterial({ color: 0xffe680 })
+    );
+    coreOrb.position.y = 0.66;
+    crateGroup.add(chestBody, trim, coreOrb);
+    root.add(crateGroup);
+    this.scene.add(root);
+
+    audio?.playAirDropChime?.();
+    this.vfx.spawnRing(pos, { color: 0xffd24a, startScale: 0.7, endScale: 5.5, duration: 0.55 });
+    this.vfx.spawnBurst(pos.clone().add(new THREE.Vector3(0, 1.1, 0)), 26, 'gold', 9.0);
+
+    this.items.push({
+      type: 'mega_chest',
+      def,
+      root,
+      crateGroup,
+      ring,
+      pos: new THREE.Vector3(pos.x, 0, pos.z),
+      phase: Math.random() * Math.PI * 2,
+      collected: false
+    });
   }
 
   spawnAirDrop(pos, audio) {
@@ -292,12 +387,12 @@ export class LootManager {
       );
       halo.rotation.x = Math.PI / 2;
       crateGroup.add(orb, halo);
-    } else if (def.gemKind) {
+    } else if (def.gemKind || def.superWeapon) {
       const gemMesh = new THREE.Mesh(
-        new THREE.OctahedronGeometry(0.28, 0),
+        new THREE.OctahedronGeometry(def.superWeapon ? 0.34 : 0.28, 0),
         new THREE.MeshBasicMaterial({ color: def.color })
       );
-      gemMesh.position.y = 0.54;
+      gemMesh.position.y = 0.58;
       crateGroup.add(gemMesh);
       const band = new THREE.Mesh(
         new THREE.BoxGeometry(0.8, 0.12, 0.8),
@@ -373,14 +468,14 @@ export class LootManager {
           this.vfx.spawnBurst(item.pos.clone().add(new THREE.Vector3(0, 0.6, 0)), 18, 'gold', 7.5);
         }
       } else {
-        item.crateGroup.position.y = (item.type === 'airdrop' ? 0.68 : 0.54) + Math.sin(elapsed * 2.8 + item.phase) * 0.12;
+        item.crateGroup.position.y = (item.type === 'airdrop' || item.type === 'mega_chest' ? 0.68 : 0.54) + Math.sin(elapsed * 2.8 + item.phase) * 0.12;
       }
       item.ring.scale.setScalar(0.95 + Math.sin(elapsed * 3.2 + item.phase) * 0.08);
 
       if (!player.isAlive()) continue;
       if (item.type === 'airdrop' && !item.landed) continue;
       const dist = Math.hypot(player.position.x - item.pos.x, player.position.z - item.pos.z);
-      if (dist < (item.type === 'airdrop' ? 2.4 : 2.05)) {
+      if (dist < (item.type === 'airdrop' || item.type === 'mega_chest' ? 2.45 : 2.05)) {
         const picked = this._applyLoot(item, player, audio, onLootToast, onShardPickup);
         if (picked) {
           this.scene.remove(item.root);
@@ -439,14 +534,33 @@ export class LootManager {
       player.equipArmor(3);
       player.armor = player.maxArmor;
       player.addMedkit(1);
+      const sw = Math.random() < 0.5 ? 'storm_cannon' : 'solar_greatsword';
+      player.equipSuperWeapon?.(sw, 25);
       onShardPickup?.(60);
       audio?.playAirDropChime?.();
       this.vfx.spawnRing(item.pos, { color: 0xffd24a, startScale: 0.5, endScale: 4.8, duration: 0.48 });
       this.vfx.spawnBurst(pos, 24, 'gold', 8.5);
       this.vfx.spawnBurst(pos, 18, 'cyan', 7.5);
-      this.vfx.spawnCallout(pos.clone().add(new THREE.Vector3(0, 0.5, 0)), 'MYTHIC OVERCHARGE +60 SHARDS!', 'callout-gold', 1.35);
-      onLootToast?.('MYTHIC OVERCHARGE (20s) + FULL ARMOR!');
+      this.vfx.spawnCallout(pos.clone().add(new THREE.Vector3(0, 0.5, 0)), 'MYTHIC OVERCHARGE + SUPER WEAPON!', 'callout-gold', 1.35);
+      onLootToast?.('MYTHIC OVERCHARGE (20s) + SUPER WEAPON!');
       return true;
+    } else if (item.type === 'mega_chest') {
+      player.equipArmor(3);
+      player.armor = player.maxArmor;
+      player.hp = Math.min(player.maxHp, player.hp + 100);
+      player.addMedkit(1);
+      player.companion?.addLevel?.(1);
+      const sw = Math.random() < 0.5 ? 'storm_cannon' : 'solar_greatsword';
+      player.equipSuperWeapon?.(sw, 25);
+      onShardPickup?.(80);
+      audio?.playAirDropChime?.();
+      this.vfx.spawnRing(item.pos, { color: 0xffd24a, startScale: 0.6, endScale: 5.5, duration: 0.55 });
+      this.vfx.spawnBurst(pos, 28, 'gold', 9.5);
+      this.vfx.spawnCallout(pos.clone().add(new THREE.Vector3(0, 0.6, 0)), 'MEGA CHEST! +1 PET LV · FULL ARMOR!', 'callout-gold', 1.45);
+      onLootToast?.('BOUNTY MEGA CHEST! +100 HP · +1 PET LV · SUPER WEAPON!');
+      return true;
+    } else if (item.def.superWeapon) {
+      player.equipSuperWeapon?.(item.def.superWeapon, 25);
     } else if (item.type === 'heal_orb') {
       if (!player.isAlive() || player.hp >= player.maxHp) return false;
       player.hp = Math.min(player.maxHp, player.hp + 60);

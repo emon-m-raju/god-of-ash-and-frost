@@ -439,6 +439,11 @@ export class Game {
     this.streakCount = 0;
     this.streakDecayTimer = 0;
     this.streakBannerTimer = 0;
+    this.bountySpawned = false;
+    this.feverHitStreak = 0;
+    this.feverHitDecay = 0;
+    this.feverKillStreak = 0;
+    this.feverKillDecay = 0;
     this.cameraYaw = 0;
     this.cameraPitch = 0.14;
 
@@ -681,6 +686,10 @@ export class Game {
 
   _handleEnemyHitResult(enemy, res, weaponLabel, isExecute = false) {
     if (!res || res.outcome === 'ignored') return;
+    const isPetKill =
+      weaponLabel === 'SHADOW PANTHER' ||
+      weaponLabel === 'PANTHER FRENZY' ||
+      weaponLabel === 'TAG-TEAM FINISHER';
     this.damageDealt += res.damageApplied || 0;
     this.flashHitMarker(Boolean(res.isHeadshot));
 
@@ -691,35 +700,55 @@ export class Game {
     if (res.outcome !== 'blocked') {
       this.player.addUltCharge?.(weaponLabel === 'TEMPEST ARC' ? 3 : 10);
 
+      // Build Fever Overdrive Streak on hits (10 consecutive hits triggers 10s Fever Overdrive!)
+      if (weaponLabel !== 'TEMPEST ARC' && this.player.feverTimer <= 0) {
+        this.feverHitStreak = (this.feverHitStreak || 0) + 1;
+        this.feverHitDecay = 4.5;
+        if (this.feverHitStreak >= 10) {
+          this.feverHitStreak = 0;
+          this.feverKillStreak = 0;
+          this.player.activateFeverOverdrive(10);
+          this.showBanner('🔥 FEVER OVERDRIVE! +45% SPD · ZERO CD DRAG!', 'gold');
+          this.audio.setBattleIntensity(4, true);
+        }
+      }
+
       // Void King Phase Transition -> drop 3 Healing Orbs (+60 HP each) automatically!
       if (enemy.isVoidKing && res.phaseTransitioned) {
         this.loot.spawnHealOrbs(enemy.position, 3);
         this.showBanner(`VOID KING PHASE ${res.phaseTransitioned} · 3 HEALTH ORBS (+60 HP) DROPPED!`, 'frost');
       }
 
-      // Apply Socketed Elemental Weapon Gem effects on unblocked hits
+      // Apply Socketed Elemental Weapon Gem & Storm-Arc Cannon Chain Lightning effects
       if (this.player.activeGem === 'frost') {
         enemy.applyChill?.(3.5);
         this.vfx.spawnBurst(_gTmpA.set(enemy.position.x, 1.3, enemy.position.z), 4, 'frost', 4.5);
       } else if (this.player.activeGem === 'vampiric' && this.player.isAlive()) {
         this.player.hp = Math.min(this.player.maxHp, this.player.hp + 8);
         this.vfx.spawnBurst(_gTmpA.set(this.player.position.x, 1.2, this.player.position.z), 3, 'crimson', 3.5);
-      } else if (this.player.activeGem === 'lightning' && weaponLabel !== 'TEMPEST ARC' && weaponLabel !== 'MAGMA BARREL') {
+      } else if (
+        (this.player.activeGem === 'lightning' || weaponLabel === 'STORM-ARC CANNON') &&
+        weaponLabel !== 'TEMPEST ARC' &&
+        weaponLabel !== 'MAGMA BARREL'
+      ) {
+        const isStorm = weaponLabel === 'STORM-ARC CANNON';
+        const maxChains = isStorm ? 3 : 2;
+        const chainRange = isStorm ? 10.5 : 7.5;
         let chained = 0;
         for (const other of this.enemies.getAliveEnemies()) {
           if (other === enemy) continue;
           const d = other.position.distanceTo(enemy.position);
-          if (d <= 7.5 && chained < 2) {
+          if (d <= chainRange && chained < maxChains) {
             chained++;
             this.vfx.spawnLightningArc(
               _gTmpA.set(enemy.position.x, 1.3, enemy.position.z),
               _gTmpB.set(other.position.x, 1.3, other.position.z)
             );
-            const arcDmg = Math.max(12, Math.round((res.damageApplied || 40) * 0.42));
+            const arcDmg = Math.max(14, Math.round((res.damageApplied || 40) * (isStorm ? 0.58 : 0.42)));
             const arcRes = other.takeHit({
               attackerPos: enemy.position,
               damage: arcDmg,
-              stagger: 10,
+              stagger: 12,
               isHeadshot: false,
               isHeavy: false,
               knockback: 0.25,
@@ -735,8 +764,22 @@ export class Game {
     if (res.outcome === 'killed') {
       this.kills++;
       if (res.isHeadshot) this.headshots++;
-      this.player.healOnKill(35);
-      this.player.addUltCharge?.(16);
+      this.player.companion?.registerTeamKill?.();
+      this.player.healOnKill(isPetKill ? 15 : 35);
+      this.player.addUltCharge?.(isPetKill ? 10 : 16);
+
+      // 3 rapid kills triggers Fever Overdrive!
+      if (this.player.feverTimer <= 0) {
+        this.feverKillStreak = (this.feverKillStreak || 0) + 1;
+        this.feverKillDecay = 6.0;
+        if (this.feverKillStreak >= 3) {
+          this.feverHitStreak = 0;
+          this.feverKillStreak = 0;
+          this.player.activateFeverOverdrive(10);
+          this.showBanner('🔥 FEVER OVERDRIVE! 3x RAPID KILL FURY!', 'gold');
+          this.audio.setBattleIntensity(4, true);
+        }
+      }
 
       // Kill-streak counter
       this.streakCount++;
@@ -750,7 +793,8 @@ export class Game {
       }
 
       const tag = isExecute ? ' • EXECUTED' : res.isHeadshot ? ' • CRITICAL' : ` • ${weaponLabel}`;
-      this.pushKillFeed(`YOU eliminated ${enemy.name || 'Raider'}${tag}`, Boolean(res.isHeadshot || isExecute));
+      const killerPrefix = isPetKill ? '🐾 SHADOW PANTHER' : 'YOU';
+      this.pushKillFeed(`${killerPrefix} eliminated ${enemy.name || 'Raider'}${tag}`, Boolean(res.isHeadshot || isExecute));
 
       if (enemy.isVoidKing) {
         for (const other of this.enemies.enemies) {
@@ -763,6 +807,10 @@ export class Game {
         this.audio.setBossDrums(false);
         this.audio.setBattleIntensity(0, false);
         this._startEndingCutscene();
+      } else if (enemy.isBounty) {
+        this.loot.spawnShards(enemy.position, 10, 80);
+        this.loot.spawnMegaChest(enemy.position, this.audio);
+        this.showBanner('🏆 BOUNTY ELIMINATED · MEGA CHEST DROPPED!', 'gold');
       } else {
         const isBoss = Boolean(enemy.isRegionBoss || enemy.isMiniBoss);
         const shardVal = enemy.isRegionBoss ? 75 : enemy.isMiniBoss ? 65 : enemy.type === 'shield' ? 25 : 18;
@@ -1056,17 +1104,31 @@ export class Game {
         this._handleEnemyHitResult(enemy, res, label);
         this.triggerShake(0.28, 0.22);
       },
-      onBoltHitEnemy: (enemy, dmg, isHeadshot) => {
+      onBoltHitEnemy: (enemy, dmg, isHeadshot, _pos, isStormArc) => {
         const res = enemy.takeHit({
           attackerPos: this.player.position,
           damage: dmg,
-          stagger: isHeadshot ? 16 : 8,
+          stagger: isHeadshot || isStormArc ? 16 : 8,
           isHeadshot,
-          isHeavy: isHeadshot,
+          isHeavy: isHeadshot || isStormArc,
           knockback: 0.4,
           audio: this.audio
         });
-        this._handleEnemyHitResult(enemy, res, 'SPIRIT SHOT');
+        this._handleEnemyHitResult(enemy, res, isStormArc ? 'STORM-ARC CANNON' : 'SPIRIT SHOT');
+      },
+      onFireWaveHitEnemy: (enemy, dmg) => {
+        const res = enemy.takeHit({
+          attackerPos: this.player.position,
+          damage: dmg,
+          stagger: 26,
+          isHeadshot: true,
+          isHeavy: true,
+          knockback: 1.15,
+          audio: this.audio
+        });
+        enemy.applyBurn?.(3.0);
+        this._handleEnemyHitResult(enemy, res, 'SOLAR GREATSWORD');
+        this.triggerShake(0.16, 0.1);
       },
       onAxeHitEnemy: (enemy, dmg) => {
         const res = enemy.takeHit({
@@ -1107,6 +1169,20 @@ export class Game {
           audio: this.audio
         });
         this._handleEnemyHitResult(enemy, res, 'SHADOW PANTHER');
+      },
+      onPantherTagTeamHit: (enemy, dmg) => {
+        const res = enemy.takeHit({
+          attackerPos: this.player.position,
+          damage: dmg,
+          stagger: 50,
+          isHeadshot: true,
+          isHeavy: true,
+          breaksGuard: true,
+          knockback: 1.5,
+          audio: this.audio
+        });
+        this._handleEnemyHitResult(enemy, res, 'TAG-TEAM FINISHER');
+        this.triggerShake(0.24, 0.16);
       }
     };
 
@@ -1153,6 +1229,9 @@ export class Game {
             audio: this.audio
           });
           this._handleEnemyHitResult(e, res, 'AERIAL SLAM');
+          if (e.isAlive() && (e.state === 'knockdown' || e.state === 'stunned')) {
+            this.player.companion?.triggerTagTeamFinisher?.(e, this.player, callbacks);
+          }
         }
       }
       this.triggerShake(0.32, 0.25);
@@ -1234,6 +1313,9 @@ export class Game {
               audio: this.audio
             });
             this._handleEnemyHitResult(e, res, weaponName);
+            if ((mh.knockdown || mh.breaksGuard) && e.isAlive() && (e.state === 'knockdown' || e.state === 'stunned' || e.state === 'stagger')) {
+              this.player.companion?.triggerTagTeamFinisher?.(e, this.player, callbacks);
+            }
             this.triggerShake(mh.heavy ? 0.2 : 0.1, 0.11);
           }
         }
@@ -1271,6 +1353,35 @@ export class Game {
       }
     } else {
       this.zoneDamageTick = 0;
+    }
+
+    // Fever Overdrive streak decay timers
+    if (this.feverHitDecay > 0) {
+      this.feverHitDecay -= rawDt;
+      if (this.feverHitDecay <= 0) this.feverHitStreak = 0;
+    }
+    if (this.feverKillDecay > 0) {
+      this.feverKillDecay -= rawDt;
+      if (this.feverKillDecay <= 0) this.feverKillStreak = 0;
+    }
+
+    // Bounty Target Warlord Event (once per match around 16s)
+    if (!this.bountySpawned && this.elapsed >= 16) {
+      this.bountySpawned = true;
+      const bAng = Math.random() * Math.PI * 2;
+      const bPos = new THREE.Vector3(
+        this.player.position.x + Math.cos(bAng) * 24,
+        0,
+        this.player.position.z + Math.sin(bAng) * 24
+      );
+      const rad = Math.hypot(bPos.x, bPos.z);
+      if (rad > 54) {
+        bPos.x = (bPos.x / rad) * 54;
+        bPos.z = (bPos.z / rad) * 54;
+      }
+      this.world.resolveObstacles(bPos, 1.5);
+      this.enemies.spawnBountyWarlord(bPos, this.audio);
+      this.showBanner('🎯 BOUNTY TARGET SPOTTED! SLAY FOR MEGA CHEST!', 'boss');
     }
 
     // Mythic Air-Drop every 45 seconds!
@@ -1482,6 +1593,8 @@ export class Game {
       this.dom.damageVignette?.classList.remove('active');
     }
 
+    this.dom.feverVignette?.classList.toggle('active', this.player.feverTimer > 0);
+
     if (this.damageArcTimer > 0) {
       this.damageArcTimer -= dt;
       if (this.damageArcTimer <= 0) {
@@ -1500,9 +1613,17 @@ export class Game {
     if (this.dom.killsCount) this.dom.killsCount.textContent = String(this.kills);
     if (this.dom.shardsCount) this.dom.shardsCount.textContent = String(this.armory.shards);
 
-    // Active Buff Pills (including God Slayer Ultimate, War Cry & Socketed Elemental Weapon Gem)
+    // Active Buff Pills (including Fever Overdrive, Super Weapons, God Slayer Ultimate, War Cry & Weapon Gems)
     if (this.dom.buffBar) {
       const pills = [];
+      if (this.player.feverTimer > 0) pills.push(`<span class="buff-pill fever">🔥 FEVER OVERDRIVE ${Math.ceil(this.player.feverTimer)}s</span>`);
+      if (this.player.superWeaponTimer > 0) {
+        if (this.player.superWeaponType === 'storm_cannon') {
+          pills.push(`<span class="buff-pill super-storm">⚡ STORM-ARC ${Math.ceil(this.player.superWeaponTimer)}s</span>`);
+        } else if (this.player.superWeaponType === 'solar_greatsword') {
+          pills.push(`<span class="buff-pill super-solar">☀ SOLAR BLADE ${Math.ceil(this.player.superWeaponTimer)}s</span>`);
+        }
+      }
       if (this.player.ultBuffTimer > 0) pills.push(`<span class="buff-pill ult">⚡ GOD SLAYER ${Math.ceil(this.player.ultBuffTimer)}s</span>`);
       if (this.player.warCryTimer > 0) pills.push(`<span class="buff-pill warcry">⚔ WAR CRY ${Math.ceil(this.player.warCryTimer)}s</span>`);
       if (this.player.activeGem === 'frost') pills.push('<span class="buff-pill gem-frost">❄ FROST GEM</span>');
@@ -1553,6 +1674,16 @@ export class Game {
       const cd = this.player.pounceCooldown;
       this.dom.pounceCd.classList.toggle('hidden', cd <= 0.05);
       if (cd > 0.05) this.dom.pounceCd.textContent = cd.toFixed(1);
+    }
+    if (this.dom.grappleCd) {
+      const gcd = this.player.grappleCooldown || 0;
+      this.dom.grappleCd.classList.toggle('hidden', gcd <= 0.05);
+      if (gcd > 0.05) this.dom.grappleCd.textContent = gcd.toFixed(1);
+    }
+    if (this.dom.petLevelBadge) {
+      const petLv = this.player.companion?.level || 1;
+      this.dom.petLevelBadge.textContent = petLv >= 5 ? '🐾 MAX LV.5' : `🐾 LV.${petLv}`;
+      this.dom.petLevelBadge.classList.toggle('evolved', petLv >= 3);
     }
     if (this.dom.warCryCd) {
       const cd = this.player.warCryCooldown;
@@ -1661,6 +1792,17 @@ export class Game {
         ctx.beginPath();
         ctx.arc(lx, ly, 4.0, 0, Math.PI * 2);
         ctx.fill();
+      } else if (l.type === 'mega_chest') {
+        ctx.fillStyle = '#ffd24a';
+        ctx.strokeStyle = '#ff3b66';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(lx, ly, 4.3, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      } else if (l.type === 'super_storm' || l.type === 'super_solar') {
+        ctx.fillStyle = l.type === 'super_storm' ? '#56f0ff' : '#ff6b22';
+        ctx.fillRect(lx - 2.4, ly - 2.4, 4.8, 4.8);
       } else if (l.type && l.type.startsWith('gem_')) {
         ctx.fillStyle = l.type === 'gem_frost' ? '#3ee8ff' : l.type === 'gem_lightning' ? '#a882ff' : '#ff3658';
         ctx.fillRect(lx - 2.0, ly - 2.0, 4, 4);
@@ -1690,6 +1832,15 @@ export class Game {
         ctx.beginPath();
         ctx.arc(ex, ey, 4.2, 0, Math.PI * 2);
         ctx.fill();
+      } else if (e.kind === 'bounty') {
+        const pulse = 4.2 + Math.sin(this.elapsed * 8) * 1.1;
+        ctx.fillStyle = '#ff2e4c';
+        ctx.strokeStyle = '#ffd24a';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(ex, ey, pulse, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
       } else if (e.kind === 'firing') {
         ctx.fillStyle = '#ff2a44';
         ctx.beginPath();
