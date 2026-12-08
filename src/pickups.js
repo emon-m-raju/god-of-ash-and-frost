@@ -42,6 +42,27 @@ const LOOT_DEFS = {
     color: 0xffd24a,
     ringColor: 0x28f5ff,
     calloutClass: 'callout-gold'
+  },
+  gem_frost: {
+    label: 'GLACIER FROST GEM!',
+    color: 0x3ee8ff,
+    ringColor: 0x76f3ff,
+    calloutClass: 'callout-frost',
+    gemKind: 'frost'
+  },
+  gem_lightning: {
+    label: 'TEMPEST LIGHTNING GEM!',
+    color: 0xa8f9ff,
+    ringColor: 0x7d6bff,
+    calloutClass: 'callout-parry',
+    gemKind: 'lightning'
+  },
+  gem_vampiric: {
+    label: 'CRIMSON VAMPIRIC GEM!',
+    color: 0xff3658,
+    ringColor: 0xff5a7a,
+    calloutClass: 'callout-crit',
+    gemKind: 'vampiric'
   }
 };
 
@@ -88,7 +109,18 @@ export class LootManager {
 
   spawnInitialLoot(spawnPoints) {
     this.clear();
-    const cycle = ['medkit', 'armor1', 'ammo', 'armor2', 'medkit', 'upgrade', 'ammo', 'armor3'];
+    const cycle = [
+      'medkit',
+      'gem_frost',
+      'armor1',
+      'ammo',
+      'gem_lightning',
+      'armor2',
+      'upgrade',
+      'gem_vampiric',
+      'ammo',
+      'armor3'
+    ];
     spawnPoints.forEach((sp, idx) => {
       if (!sp) return;
       const pos = sp.pos ? sp.pos : sp;
@@ -99,13 +131,21 @@ export class LootManager {
     });
   }
 
-  spawnEnemyDrop(pos) {
+  spawnEnemyDrop(pos, isBossDrop = false) {
+    const gemList = ['gem_frost', 'gem_lightning', 'gem_vampiric'];
+    if (isBossDrop) {
+      const gem = gemList[Math.floor(Math.random() * gemList.length)];
+      this.spawnCrate(pos.clone().add(new THREE.Vector3(1.1, 0, 0)), gem);
+      this.spawnCrate(pos.clone().add(new THREE.Vector3(-1.1, 0, 0)), 'armor3');
+      return;
+    }
     const roll = Math.random();
     let type = 'ammo';
-    if (roll < 0.36) type = 'medkit';
-    else if (roll < 0.64) type = 'ammo';
-    else if (roll < 0.82) type = 'armor2';
-    else if (roll < 0.93) type = 'upgrade';
+    if (roll < 0.28) type = 'medkit';
+    else if (roll < 0.50) type = 'ammo';
+    else if (roll < 0.66) type = 'armor2';
+    else if (roll < 0.78) type = 'upgrade';
+    else if (roll < 0.94) type = gemList[Math.floor(Math.random() * gemList.length)];
     else type = 'armor3';
     this.spawnCrate(pos, type);
   }
@@ -220,9 +260,21 @@ export class LootManager {
     box.castShadow = true;
     crateGroup.add(box);
 
-    // Accent trim or white cross on top
+    // Accent trim, glowing weapon gem crystal, or white cross on top
     const topMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
-    if (type === 'medkit') {
+    if (def.gemKind) {
+      const gemMesh = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.28, 0),
+        new THREE.MeshBasicMaterial({ color: def.color })
+      );
+      gemMesh.position.y = 0.54;
+      crateGroup.add(gemMesh);
+      const band = new THREE.Mesh(
+        new THREE.BoxGeometry(0.8, 0.12, 0.8),
+        new THREE.MeshBasicMaterial({ color: def.ringColor })
+      );
+      crateGroup.add(band);
+    } else if (type === 'medkit') {
       const h = new THREE.Mesh(this.crossHGeo, topMat);
       h.position.y = 0.27;
       const v = new THREE.Mesh(this.crossVGeo, topMat);
@@ -393,6 +445,11 @@ export class LootManager {
       }
       audio?.playUpgrade?.();
       this.vfx.spawnBurst(pos, 18, 'orange', 7.5);
+    } else if (item.def.gemKind) {
+      player.equipGem?.(item.def.gemKind);
+      audio?.playUpgrade?.();
+      this.vfx.spawnRing(item.pos, { color: item.def.color, startScale: 0.4, endScale: 3.4, duration: 0.42 });
+      this.vfx.spawnBurst(pos, 20, item.def.gemKind === 'frost' ? 'frost' : item.def.gemKind === 'lightning' ? 'electric' : 'crimson', 7.5);
     }
 
     this.vfx.spawnCallout(pos, item.def.label, item.def.calloutClass, 1.0);

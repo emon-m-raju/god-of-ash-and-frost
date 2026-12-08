@@ -45,6 +45,7 @@ export class Controls {
       attackTap: false,
       heavy: false,
       pounce: false,
+      warCry: false,
       quickShotTap: false,
       dodge: false,
       execute: false,
@@ -79,9 +80,12 @@ export class Controls {
         this.actions.attackTap = true;
       } else if (e.code === 'KeyF') {
         this.actions.heavy = true;
-      } else if (e.code === 'Digit1' || e.code === 'KeyV') {
+      } else if (e.code === 'Digit1') {
         e.preventDefault();
         this.actions.pounce = true;
+      } else if (e.code === 'KeyV') {
+        e.preventDefault();
+        this.actions.warCry = true;
       } else if (e.code === 'KeyR' || e.code === 'Digit2') {
         this.actions.quickShotTap = true;
       } else if (e.code === 'Space' || e.code === 'AltLeft' || e.code === 'AltRight') {
@@ -373,6 +377,7 @@ export class Controls {
 
     this._bindTapButton(this.ui.btnHeavy, () => { this.actions.heavy = true; });
     this._bindTapButton(this.ui.btnPounce, () => { this.actions.pounce = true; });
+    this._bindTapButton(this.ui.btnWarCry, () => { this.actions.warCry = true; });
     this._bindTapButton(this.ui.btnDodge, () => { this.actions.dodge = true; });
     this._bindTapButton(this.ui.btnExecute, () => { this.actions.execute = true; });
     this._bindTapButton(this.ui.btnMedkit, () => { this.actions.medkit = true; });
@@ -418,6 +423,7 @@ export class Controls {
       attack: this.attackHeld || this.canvasAttackHeld || this.actions.attackTap || this.keys.has('KeyJ'),
       heavy: this.actions.heavy,
       pounce: this.actions.pounce,
+      warCry: this.actions.warCry,
       quickShot: this.quickShotHeld || this.actions.quickShotTap || this.keys.has('KeyR') || this.keys.has('Digit2'),
       dodge: this.actions.dodge,
       execute: this.actions.execute,
@@ -435,6 +441,7 @@ export class Controls {
     this.actions.attackTap = false;
     this.actions.heavy = false;
     this.actions.pounce = false;
+    this.actions.warCry = false;
     this.actions.quickShotTap = false;
     this.actions.dodge = false;
     this.actions.execute = false;

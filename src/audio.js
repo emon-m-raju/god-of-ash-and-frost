@@ -576,6 +576,22 @@ export class SoundEngine {
     this._noiseBurst({ duration: 0.18, filterType: 'highpass', startFreq: 2200, endFreq: 750, q: 1.5, gain: 0.2 });
   }
 
+  playLaunchPad() {
+    if (!this._ready()) return;
+    this._noiseBurst({ duration: 0.38, filterType: 'bandpass', startFreq: 420, endFreq: 2400, q: 1.4, gain: 0.32 });
+    this._tone({ type: 'sine', startFreq: 280, endFreq: 960, duration: 0.34, gain: 0.26 });
+    this._tone({ type: 'triangle', startFreq: 560, endFreq: 1420, duration: 0.32, gain: 0.16, delay: 0.04 });
+  }
+
+  playWarCry() {
+    if (!this._ready()) return;
+    // Heroic War Horn + Panther Dual Roar + Golden Chime
+    this._tone({ type: 'sawtooth', startFreq: 164.8, endFreq: 246.9, duration: 0.62, gain: 0.24, attack: 0.04 });
+    this._tone({ type: 'triangle', startFreq: 329.6, endFreq: 493.9, duration: 0.58, gain: 0.22, delay: 0.03 });
+    this._tone({ type: 'sine', startFreq: 659.2, endFreq: 987.8, duration: 0.52, gain: 0.16, delay: 0.08 });
+    this._noiseBurst({ duration: 0.45, filterType: 'bandpass', startFreq: 1100, endFreq: 420, q: 1.1, gain: 0.26, delay: 0.05 });
+  }
+
   /** Adaptive background combat pulse: activates when >= 2 nearby enemies engage. */
   setBattleIntensity(nearbyCount = 0, active = true) {
     const target = !active || nearbyCount < 2 ? 0 : Math.min(1, (nearbyCount - 1) / 4);

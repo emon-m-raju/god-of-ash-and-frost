@@ -25,6 +25,12 @@ export class BattlegroundWorld {
     this.enemySpawns = [];
     this.barrels = [];
     this.totems = [];
+    this.launchPads = [];
+    this.foliageClusters = [];
+    this.birds = [];
+    this.dustMotes = [];
+    this.waterRipples = [];
+    this.ambientDensity = 1.0;
     this.zoneEnabled = true;
 
     // Shrinking Safe Zone state
@@ -38,6 +44,9 @@ export class BattlegroundWorld {
     this._buildDaylightSkyAndSun();
     this._buildIslandTerrain();
     this._buildCompoundsAndCover();
+    this._buildLivingWorld();
+    this._buildLaunchPads();
+    this._buildVictoryDais();
     this._buildMagmaBarrels();
     this._buildRunicTotems();
     this._buildSafeZoneWall();
@@ -300,6 +309,8 @@ export class BattlegroundWorld {
       crown2.position.y = 7.4;
       tg.add(crown2);
       this.root.add(tg);
+      this.foliageClusters.push({ mesh: crown1, baseRotZ: 0, phase: i * 1.1, amp: 0.035 });
+      this.foliageClusters.push({ mesh: crown2, baseRotZ: 0, phase: i * 1.1 + 0.6, amp: 0.05 });
 
       this.lootSpawns.push(new THREE.Vector3(d.x + 3.2, 0, d.z + 1.5));
       this.enemySpawns.push(new THREE.Vector3(d.x - 2.2, 0, d.z - 4.5));
@@ -317,7 +328,176 @@ export class BattlegroundWorld {
       const crown = new THREE.Mesh(new THREE.ConeGeometry(2.6, 5.2, 6), leafMat);
       crown.position.set(tx, 5.6, tz);
       this.root.add(crown);
+      this.foliageClusters.push({ mesh: crown, baseRotZ: 0, phase: i * 0.7, amp: 0.04 });
     }
+  }
+
+  _buildLivingWorld() {
+    // 1. Swaying Stylized Grass Tufts scattered across sunlit plains
+    const grassMat = new THREE.MeshStandardMaterial({ color: 0x4ca644, roughness: 0.85, side: THREE.DoubleSide });
+    const bladeGeo = new THREE.ConeGeometry(0.16, 0.68, 4);
+    bladeGeo.translate(0, 0.34, 0);
+    for (let i = 0; i < 42; i++) {
+      const a = (i / 42) * Math.PI * 2 + (i % 3) * 0.25;
+      const r = 10 + (i % 7) * 7.8;
+      const grp = new THREE.Group();
+      grp.position.set(Math.cos(a) * r, 0, Math.sin(a) * r);
+      for (let b = 0; b < 3; b++) {
+        const blade = new THREE.Mesh(bladeGeo, grassMat);
+        blade.position.set((b - 1) * 0.16, 0, (b % 2) * 0.12);
+        blade.rotation.z = (b - 1) * 0.22;
+        blade.rotation.y = b * 1.1;
+        grp.add(blade);
+      }
+      this.root.add(grp);
+      this.foliageClusters.push({ mesh: grp, baseRotZ: 0, phase: i * 0.55, amp: 0.12 });
+    }
+
+    // 2. Shimmering Coastal Water Ripples & Sunlit Reflection Rings
+    const rippleMat = new THREE.MeshBasicMaterial({
+      color: 0x9ae9ff,
+      transparent: true,
+      opacity: 0.36,
+      side: THREE.DoubleSide,
+      depthWrite: false
+    });
+    const rippleGeo = new THREE.RingGeometry(ISLAND_RADIUS + 8.5, ISLAND_RADIUS + 9.2, 36);
+    rippleGeo.rotateX(-Math.PI / 2);
+    for (let i = 0; i < 3; i++) {
+      const mat = rippleMat.clone();
+      const ring = new THREE.Mesh(rippleGeo, mat);
+      ring.position.y = -1.52;
+      this.root.add(ring);
+      this.waterRipples.push({ mesh: ring, mat, phase: i * 2.1 });
+    }
+
+    // 3. Drifting Sunlit Pollen / Golden Dust Motes
+    const moteGeo = new THREE.OctahedronGeometry(0.06, 0);
+    const moteMat = new THREE.MeshBasicMaterial({
+      color: 0xfff1a8,
+      transparent: true,
+      opacity: 0.65,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    });
+    for (let i = 0; i < 48; i++) {
+      const m = new THREE.Mesh(moteGeo, moteMat);
+      const a = Math.random() * Math.PI * 2;
+      const r = 4 + Math.random() * 44;
+      m.position.set(Math.cos(a) * r, 0.8 + Math.random() * 4.2, Math.sin(a) * r);
+      this.root.add(m);
+      this.dustMotes.push({
+        mesh: m,
+        baseY: m.position.y,
+        phase: Math.random() * Math.PI * 2,
+        speed: 0.6 + Math.random() * 0.8
+      });
+    }
+
+    // 4. High Circling Distant Island Seabirds
+    const birdMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc, side: THREE.DoubleSide });
+    const wingGeo = new THREE.PlaneGeometry(0.55, 0.18);
+    for (let i = 0; i < 6; i++) {
+      const bg = new THREE.Group();
+      const wingL = new THREE.Mesh(wingGeo, birdMat);
+      wingL.position.x = -0.28;
+      const wingR = new THREE.Mesh(wingGeo, birdMat);
+      wingR.position.x = 0.28;
+      bg.add(wingL, wingR);
+      this.root.add(bg);
+      this.birds.push({
+        grp: bg,
+        wingL,
+        wingR,
+        orbitR: 48 + (i % 3) * 14,
+        orbitH: 28 + (i % 4) * 5,
+        angle: (i / 6) * Math.PI * 2,
+        speed: 0.12 + (i % 2) * 0.04,
+        flapPhase: i * 1.4
+      });
+    }
+  }
+
+  _buildLaunchPads() {
+    // 4 Free Fire-Style Ancient Cyan-Gold Runic Jump Pads across island quadrants
+    const coords = [
+      { x: -15, z: -22, label: 'NW RUNIC LAUNCH PAD' },
+      { x: 15, z: -22, label: 'NE RUNIC LAUNCH PAD' },
+      { x: -15, z: 22, label: 'SW RUNIC LAUNCH PAD' },
+      { x: 15, z: 22, label: 'SE RUNIC LAUNCH PAD' }
+    ];
+    const stoneMat = new THREE.MeshStandardMaterial({ color: 0x3b4454, roughness: 0.65, metalness: 0.25 });
+    const bronzeMat = new THREE.MeshStandardMaterial({ color: 0xc9963b, roughness: 0.35, metalness: 0.78 });
+    const runeMat = new THREE.MeshBasicMaterial({ color: 0x28f5ff, side: THREE.DoubleSide });
+
+    for (const c of coords) {
+      const grp = new THREE.Group();
+      grp.position.set(c.x, 0, c.z);
+
+      const base = new THREE.Mesh(new THREE.CylinderGeometry(1.55, 1.82, 0.22, 8), stoneMat);
+      base.position.y = 0.11;
+      base.receiveShadow = true;
+      grp.add(base);
+
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(1.48, 0.09, 6, 16), bronzeMat);
+      rim.rotation.x = Math.PI / 2;
+      rim.position.y = 0.23;
+      grp.add(rim);
+
+      const coreMat = runeMat.clone();
+      const coreDisc = new THREE.Mesh(new THREE.CircleGeometry(1.18, 16), coreMat);
+      coreDisc.rotation.x = -Math.PI / 2;
+      coreDisc.position.y = 0.24;
+      grp.add(coreDisc);
+
+      const updraftRing = new THREE.Mesh(
+        new THREE.TorusGeometry(1.05, 0.045, 6, 20),
+        new THREE.MeshBasicMaterial({ color: 0xffd24a, transparent: true, opacity: 0.85 })
+      );
+      updraftRing.rotation.x = Math.PI / 2;
+      updraftRing.position.y = 0.55;
+      grp.add(updraftRing);
+
+      this.root.add(grp);
+      this.launchPads.push({
+        grp,
+        pos: grp.position,
+        updraftRing,
+        coreMat,
+        label: c.label,
+        cooldown: 0
+      });
+    }
+  }
+
+  _buildVictoryDais() {
+    this.victoryDais = new THREE.Group();
+    this.victoryDais.position.set(0, 0, 12);
+    this.victoryDais.visible = false;
+
+    const marbleMat = new THREE.MeshStandardMaterial({ color: 0xe6dfd0, roughness: 0.55, metalness: 0.1 });
+    const goldMat = new THREE.MeshStandardMaterial({ color: 0xffc83b, roughness: 0.3, metalness: 0.82 });
+
+    const step1 = new THREE.Mesh(new THREE.CylinderGeometry(3.8, 4.1, 0.32, 12), marbleMat);
+    step1.position.y = 0.16;
+    step1.receiveShadow = true;
+    this.victoryDais.add(step1);
+
+    const step2 = new THREE.Mesh(new THREE.CylinderGeometry(2.7, 2.95, 0.38, 12), marbleMat);
+    step2.position.y = 0.51;
+    step2.receiveShadow = true;
+    this.victoryDais.add(step2);
+
+    const goldRing = new THREE.Mesh(new THREE.TorusGeometry(2.72, 0.06, 8, 24), goldMat);
+    goldRing.rotation.x = Math.PI / 2;
+    goldRing.position.y = 0.7;
+    this.victoryDais.add(goldRing);
+
+    this.root.add(this.victoryDais);
+  }
+
+  setVictoryDaisVisible(visible) {
+    if (this.victoryDais) this.victoryDais.visible = Boolean(visible);
   }
 
   _buildMagmaBarrels() {
@@ -429,6 +609,10 @@ export class BattlegroundWorld {
       t.crystalMat.color.setHex(t.color);
       t.ringMat.opacity = 0.78;
     }
+    for (const lp of this.launchPads) {
+      lp.cooldown = 0;
+    }
+    this.setVictoryDaisVisible(false);
   }
 
   setZoneEnabled(enabled) {
@@ -542,6 +726,30 @@ export class BattlegroundWorld {
         }
       }
     }
+
+    // Ancient Runic Launch Pads
+    for (const lp of this.launchPads) {
+      if (lp.cooldown > 0) lp.cooldown = Math.max(0, lp.cooldown - dt);
+      const ready = lp.cooldown <= 0;
+      lp.updraftRing.position.y = ready ? 0.35 + ((elapsed * 1.8) % 1.0) * 1.15 : 0.25;
+      lp.updraftRing.scale.setScalar(ready ? 0.85 + Math.sin(elapsed * 6) * 0.14 : 0.65);
+      lp.coreMat.color.setHex(ready ? 0x28f5ff : 0x516075);
+
+      if (
+        ready &&
+        player.isAlive() &&
+        player.position.y < 1.0 &&
+        !player.launchAirborne &&
+        Math.hypot(player.position.x - lp.pos.x, player.position.z - lp.pos.z) <= 2.15
+      ) {
+        lp.cooldown = 3.5;
+        player.triggerLaunchPad?.(lp.pos);
+        audio?.playLaunchPad?.();
+        vfx?.spawnRing?.(lp.pos, { color: 0x28f5ff, startScale: 0.6, endScale: 4.8, duration: 0.45 });
+        vfx?.spawnRing?.(lp.pos, { color: 0xffd24a, startScale: 0.4, endScale: 3.4, duration: 0.38 });
+        vfx?.spawnCallout?.(new THREE.Vector3(lp.pos.x, 2.2, lp.pos.z), 'RUNIC LAUNCH! SLAM [ATK/HEAVY]', 'callout-frost', 1.25);
+      }
+    }
   }
 
   getPropBlips() {
@@ -551,6 +759,9 @@ export class BattlegroundWorld {
     }
     for (const t of this.totems) {
       out.push({ x: t.pos.x, z: t.pos.z, kind: t.cooldown <= 0 ? 'totem' : 'totem_cd', color: t.color });
+    }
+    for (const lp of this.launchPads) {
+      out.push({ x: lp.pos.x, z: lp.pos.z, kind: 'pad' });
     }
     return out;
   }
@@ -659,6 +870,30 @@ export class BattlegroundWorld {
 
   setQuality(fast) {
     this.sunLight.castShadow = !fast;
+    this.setAmbientDensity(fast ? 0.35 : 1.0);
+  }
+
+  setShadowResolution(res) {
+    if (!this.sunLight?.shadow) return;
+    if (this.sunLight.shadow.mapSize.width !== res) {
+      this.sunLight.shadow.mapSize.set(res, res);
+      if (this.sunLight.shadow.map) {
+        this.sunLight.shadow.map.dispose();
+        this.sunLight.shadow.map = null;
+      }
+    }
+  }
+
+  setAmbientDensity(density = 1.0) {
+    this.ambientDensity = Math.max(0.2, Math.min(1.0, density));
+    const maxMotes = Math.floor(this.dustMotes.length * this.ambientDensity);
+    for (let i = 0; i < this.dustMotes.length; i++) {
+      this.dustMotes[i].mesh.visible = i < maxMotes;
+    }
+    const maxBirds = this.ambientDensity < 0.5 ? 2 : this.birds.length;
+    for (let i = 0; i < this.birds.length; i++) {
+      this.birds[i].grp.visible = i < maxBirds;
+    }
   }
 
   update(dt, elapsed, onZoneShrinkStart) {
@@ -666,6 +901,37 @@ export class BattlegroundWorld {
     for (let i = 0; i < this.clouds.length; i++) {
       this.clouds[i].group.position.x += this.clouds[i].speed * dt;
       if (this.clouds[i].group.position.x > 160) this.clouds[i].group.position.x = -160;
+    }
+
+    // Living Sunlit World: wind-swaying foliage, shimmering coastal water, drifting pollen, soaring birds
+    for (let i = 0; i < this.foliageClusters.length; i++) {
+      const f = this.foliageClusters[i];
+      f.mesh.rotation.z = f.baseRotZ + Math.sin(elapsed * 1.85 + f.phase) * f.amp;
+      f.mesh.rotation.x = Math.cos(elapsed * 1.35 + f.phase * 0.7) * (f.amp * 0.65);
+    }
+    for (let i = 0; i < this.waterRipples.length; i++) {
+      const w = this.waterRipples[i];
+      const wave = ((elapsed * 0.28 + w.phase) % 1.0);
+      w.mesh.scale.setScalar(1.0 + wave * 0.22);
+      w.mat.opacity = (1 - wave) * 0.42;
+    }
+    for (let i = 0; i < this.dustMotes.length; i++) {
+      const m = this.dustMotes[i];
+      if (!m.mesh.visible) continue;
+      m.mesh.position.y = m.baseY + Math.sin(elapsed * m.speed + m.phase) * 0.65;
+      m.mesh.rotation.y += dt * 1.4;
+    }
+    for (let i = 0; i < this.birds.length; i++) {
+      const b = this.birds[i];
+      if (!b.grp.visible) continue;
+      b.angle += b.speed * dt;
+      const bx = Math.cos(b.angle) * b.orbitR;
+      const bz = Math.sin(b.angle) * b.orbitR;
+      b.grp.position.set(bx, b.orbitH + Math.sin(elapsed * 0.9 + b.flapPhase) * 1.4, bz);
+      b.grp.rotation.y = -b.angle;
+      const flap = Math.sin(elapsed * 7.5 + b.flapPhase) * 0.42;
+      b.wingL.rotation.z = flap;
+      b.wingR.rotation.z = -flap;
     }
 
     if (!this.zoneEnabled) return;

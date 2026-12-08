@@ -133,9 +133,13 @@ export class Game {
     this.autoShotTarget = null;
     this.executeTarget = null;
 
-    // Ending Cutscene state
+    // Ending Cutscene & Champion Podium / Auto-60 FPS Scaler State
     this.endingIdx = 0;
     this.endingTimer = 0;
+    this.perfAvgDt = 1 / 60;
+    this.lowFpsTimer = 0;
+    this.perfTier = 0;
+    this.confettiTimer = 0;
 
     this.radarCtx = dom.minimapCanvas ? dom.minimapCanvas.getContext('2d') : null;
 
@@ -344,6 +348,31 @@ export class Game {
     }
   }
 
+  _trackAutoPerfScaler(rawDt) {
+    if (this.fastMode || rawDt <= 0 || rawDt > 0.12) return;
+    this.perfAvgDt = this.perfAvgDt * 0.94 + rawDt * 0.06;
+    if (this.perfAvgDt > 1 / 42) {
+      this.lowFpsTimer += rawDt;
+      if (this.lowFpsTimer >= 2.0) {
+        this.lowFpsTimer = 0;
+        if (this.perfTier === 0) {
+          this.perfTier = 1;
+          this.world.setShadowResolution(512);
+          this.world.setAmbientDensity(0.5);
+          this.vfx.setParticleScale(0.6);
+          this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
+          this.showBanner('⚡ AUTO-SCALED FOR 60 FPS', 'gold');
+        } else if (this.perfTier === 1) {
+          this.perfTier = 2;
+          this.setGraphicsFast(true);
+          this.showBanner('⚡ PERFORMANCE MODE ACTIVE · 60 FPS', 'gold');
+        }
+      }
+    } else if (this.perfAvgDt < 1 / 52) {
+      this.lowFpsTimer = Math.max(0, this.lowFpsTimer - rawDt * 0.5);
+    }
+  }
+
   setSkin(skinId) {
     if (!HERO_SKINS[skinId]) return;
     this.selectedSkin = skinId;
@@ -363,6 +392,17 @@ export class Game {
     this.controls.setSensitivity(val);
   }
 
+  startNextRankMatch() {
+    const order = ['royale', 'horde', 'boss'];
+    const nextIdx = (order.indexOf(this.mode) + 1) % order.length;
+    const nextMode = order[nextIdx];
+    this.setMode(nextMode);
+    document.querySelectorAll('[data-mode]').forEach((b) => {
+      b.classList.toggle('active', b.getAttribute('data-mode') === nextMode);
+    });
+    this.startMatch();
+  }
+
   startMatch() {
     if (document.pointerLockElement) {
       document.exitPointerLock?.();
@@ -374,6 +414,8 @@ export class Game {
 
     this.state = 'playing';
     this.upgradeDrawerOpen = false;
+    this.lowFpsTimer = 0;
+    this.confettiTimer = 0;
     this.wave = 1;
     this.maxStage = this.mode === 'horde' ? 5 : 3;
     this.waveClearTimer = 0;
@@ -640,6 +682,42 @@ export class Game {
       this.hitStopTimer = Math.max(this.hitStopTimer, 0.035);
     }
 
+    // Apply Socketed Elemental Weapon Gem effects on unblocked hits
+    if (res.outcome !== 'blocked') {
+      if (this.player.activeGem === 'frost') {
+        enemy.applyChill?.(3.5);
+        this.vfx.spawnBurst(enemy.position.clone().add(new THREE.Vector3(0, 1.3, 0)), 4, 'frost', 4.5);
+      } else if (this.player.activeGem === 'vampiric' && this.player.isAlive()) {
+        this.player.hp = Math.min(this.player.maxHp, this.player.hp + 8);
+        this.vfx.spawnBurst(this.player.position.clone().add(new THREE.Vector3(0, 1.2, 0)), 3, 'crimson', 3.5);
+      } else if (this.player.activeGem === 'lightning' && weaponLabel !== 'TEMPEST ARC' && weaponLabel !== 'MAGMA BARREL') {
+        let chained = 0;
+        for (const other of this.enemies.getAliveEnemies()) {
+          if (other === enemy) continue;
+          const d = other.position.distanceTo(enemy.position);
+          if (d <= 7.5 && chained < 2) {
+            chained++;
+            this.vfx.spawnLightningArc(
+              enemy.position.clone().add(new THREE.Vector3(0, 1.3, 0)),
+              other.position.clone().add(new THREE.Vector3(0, 1.3, 0))
+            );
+            const arcDmg = Math.max(12, Math.round((res.damageApplied || 40) * 0.42));
+            const arcRes = other.takeHit({
+              attackerPos: enemy.position,
+              damage: arcDmg,
+              stagger: 10,
+              isHeadshot: false,
+              isHeavy: false,
+              knockback: 0.25,
+              audio: this.audio
+            });
+            this._handleEnemyHitResult(other, arcRes, 'TEMPEST ARC');
+          }
+        }
+        if (chained > 0) this.audio.playLightningChain?.();
+      }
+    }
+
     if (res.outcome === 'killed') {
       this.kills++;
       if (res.isHeadshot) this.headshots++;
@@ -665,10 +743,11 @@ export class Game {
         this.audio.setBattleIntensity(0, false);
         this._startEndingCutscene();
       } else {
+        const isBoss = Boolean(enemy.isRegionBoss || enemy.isMiniBoss);
         const shardVal = enemy.isRegionBoss ? 75 : enemy.isMiniBoss ? 65 : enemy.type === 'shield' ? 25 : 18;
         const shardCount = enemy.isMiniBoss ? 9 : 5;
         this.loot.spawnShards(enemy.position, shardCount, shardVal);
-        this.loot.spawnEnemyDrop(enemy.position);
+        this.loot.spawnEnemyDrop(enemy.position, isBoss);
       }
     }
   }
@@ -759,10 +838,20 @@ export class Game {
     } else if (sceneDef.action === 'cut_to_black') {
       this.dom.endingOverlay?.classList.add('hidden');
       this.dom.mirrorOverlay?.classList.add('hidden');
-      this.dom.blackEndOverlay?.classList.remove('hidden');
-      this._awardMatchRankAndScorecard(true);
-      this.state = 'victory';
+      this._enterVictoryPodium();
     }
+  }
+
+  _enterVictoryPodium() {
+    this.state = 'victory';
+    this.confettiTimer = 0;
+    this.enemies.clear();
+    this.world.setVictoryDaisVisible(true);
+    this.player.poseVictory(this.elapsed, this.world.victoryDais.position);
+    this.vfx.spawnConfettiBurst(this.world.victoryDais.position, 28);
+    this.audio.playBossVictory?.();
+    this._awardMatchRankAndScorecard(true);
+    this.dom.blackEndOverlay?.classList.remove('hidden');
   }
 
   skipEndingScene() {
@@ -810,7 +899,29 @@ export class Game {
       return;
     }
 
-    if (this.state === 'paused' || this.state === 'victory' || this.state === 'defeat') {
+    if (this.state === 'victory') {
+      this.elapsed += rawDt;
+      this.world.update(rawDt, this.elapsed);
+      this.player.poseVictory(this.elapsed, this.world.victoryDais.position);
+      this.vfx.update(rawDt, this.camera);
+      this.confettiTimer -= rawDt;
+      if (this.confettiTimer <= 0) {
+        this.confettiTimer = 0.42;
+        this.vfx.spawnConfettiBurst(this.world.victoryDais.position, 14);
+      }
+      const d = this.world.victoryDais.position;
+      const a = Math.sin(this.elapsed * 0.4) * 0.45;
+      this.camera.position.set(d.x - 0.35 + Math.sin(a) * 4.4, 2.35, d.z + Math.cos(a) * 4.6);
+      this.camera.lookAt(d.x - 0.35, 1.45, d.z);
+      this.charRimLight.position.set(d.x - Math.sin(a) * 7, 5.2, d.z - Math.cos(a) * 7);
+      this.charRimLight.target.position.set(d.x, 1.4, d.z);
+      this.charKeyLight.position.set(d.x + Math.sin(a + 0.6) * 5, 3.6, d.z + Math.cos(a + 0.6) * 5);
+      this.charKeyLight.target.position.set(d.x, 1.4, d.z);
+      this.renderer.render(this.scene, this.camera);
+      return;
+    }
+
+    if (this.state === 'paused' || this.state === 'defeat') {
       const input = this.controls.sample(rawDt);
       if (this.state === 'paused' && input.pause) {
         this.togglePause(false);
@@ -1005,6 +1116,33 @@ export class Game {
     }
     if (pEvents.firedBolt) {
       this.triggerShake(0.055, 0.06);
+    }
+
+    // Dynamic 60 FPS Performance Auto-Scaler (steps down shadow resolution / ambient motes if < 42 FPS for > 2s)
+    this._trackAutoPerfScaler(rawDt);
+
+    // Resolve Launch Pad Aerial Slam Shockwave
+    if (pEvents.aerialSlam) {
+      const slam = pEvents.aerialSlam;
+      this.world.damageBarrelInArea(slam.pos, slam.range, this.vfx, this.enemies.enemies, this.audio, callbacks.onBarrelEnemyHit);
+      for (const e of this.enemies.getAliveEnemies()) {
+        const dist = Math.hypot(e.position.x - slam.pos.x, e.position.z - slam.pos.z);
+        if (dist <= slam.range + (e.radius || 0.6)) {
+          const res = e.takeHit({
+            attackerPos: slam.pos,
+            damage: slam.dmg,
+            stagger: 55,
+            isHeadshot: true,
+            isHeavy: true,
+            breaksGuard: true,
+            knockdown: true,
+            knockback: 2.0,
+            audio: this.audio
+          });
+          this._handleEnemyHitResult(e, res, 'AERIAL SLAM');
+        }
+      }
+      this.triggerShake(0.32, 0.25);
     }
 
     // Resolve Melee Hits & Destructible Magma Barrels
@@ -1314,9 +1452,13 @@ export class Game {
     if (this.dom.killsCount) this.dom.killsCount.textContent = String(this.kills);
     if (this.dom.shardsCount) this.dom.shardsCount.textContent = String(this.armory.shards);
 
-    // Active Buff Pills
+    // Active Buff Pills (including War Cry & Socketed Elemental Weapon Gem)
     if (this.dom.buffBar) {
       const pills = [];
+      if (this.player.warCryTimer > 0) pills.push(`<span class="buff-pill warcry">⚔ WAR CRY ${Math.ceil(this.player.warCryTimer)}s</span>`);
+      if (this.player.activeGem === 'frost') pills.push('<span class="buff-pill gem-frost">❄ FROST GEM</span>');
+      else if (this.player.activeGem === 'lightning') pills.push('<span class="buff-pill gem-lightning">⚡ TEMPEST GEM</span>');
+      else if (this.player.activeGem === 'vampiric') pills.push('<span class="buff-pill gem-vampiric">🩸 VAMPIRIC +8</span>');
       if (this.player.counterTimer > 0) pills.push(`<span class="buff-pill counter">⚡ COUNTER ${this.player.counterTimer.toFixed(1)}s</span>`);
       if (this.player.overchargeTimer > 0) pills.push(`<span class="buff-pill overcharge">✦ OVERCHARGE ${Math.ceil(this.player.overchargeTimer)}s</span>`);
       if (this.player.swiftnessTimer > 0) pills.push(`<span class="buff-pill">💨 SWIFT ${Math.ceil(this.player.swiftnessTimer)}s</span>`);
@@ -1362,6 +1504,11 @@ export class Game {
       const cd = this.player.pounceCooldown;
       this.dom.pounceCd.classList.toggle('hidden', cd <= 0.05);
       if (cd > 0.05) this.dom.pounceCd.textContent = cd.toFixed(1);
+    }
+    if (this.dom.warCryCd) {
+      const cd = this.player.warCryCooldown;
+      this.dom.warCryCd.classList.toggle('hidden', cd <= 0.05);
+      if (cd > 0.05) this.dom.warCryCd.textContent = Math.ceil(cd).toString();
     }
     this.dom.controls.btnExecute?.classList.toggle('ready', Boolean(this.executeTarget));
 
@@ -1439,6 +1586,14 @@ export class Game {
         ctx.beginPath();
         ctx.arc(x, y, 3.0, 0, Math.PI * 2);
         ctx.fill();
+      } else if (p.kind === 'pad') {
+        ctx.fillStyle = '#28f5ff';
+        ctx.strokeStyle = '#ffd24a';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.arc(x, y, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
       }
     }
 
@@ -1452,6 +1607,9 @@ export class Game {
         ctx.beginPath();
         ctx.arc(lx, ly, 4.0, 0, Math.PI * 2);
         ctx.fill();
+      } else if (l.type && l.type.startsWith('gem_')) {
+        ctx.fillStyle = l.type === 'gem_frost' ? '#3ee8ff' : l.type === 'gem_lightning' ? '#a882ff' : '#ff3658';
+        ctx.fillRect(lx - 2.0, ly - 2.0, 4, 4);
       } else {
         ctx.fillStyle = l.type === 'medkit' ? '#49f28a' : l.type === 'upgrade' ? '#ff9933' : '#ffe066';
         ctx.fillRect(lx - 1.5, ly - 1.5, 3, 3);

@@ -43,6 +43,7 @@ const dom = {
   attackBtnLabel: $('attack-btn-label'),
   heavyCd: $('heavy-cd'),
   pounceCd: $('pounce-cd'),
+  warCryCd: $('warcry-cd'),
 
   upgradeDrawer: $('upgrade-drawer'),
   drawerShards: $('drawer-shards'),
@@ -88,6 +89,7 @@ const dom = {
     btnAttack: $('btn-attack'),
     btnHeavy: $('btn-heavy'),
     btnPounce: $('btn-pounce'),
+    btnWarCry: $('btn-warcry'),
     btnQuickShot: $('btn-quickshot'),
     btnDodge: $('btn-dodge'),
     btnExecute: $('btn-execute'),
@@ -193,6 +195,8 @@ $('sens-slider')?.addEventListener('input', (e) => {
 stopDown($('btn-retry'));
 stopDown($('btn-ending-next'));
 stopDown($('btn-end-replay'));
+stopDown($('btn-next-rank'));
 $('btn-retry')?.addEventListener('click', (e) => { e.stopPropagation(); game.startMatch(); });
 $('btn-ending-next')?.addEventListener('click', (e) => { e.stopPropagation(); game.skipEndingScene(); });
 $('btn-end-replay')?.addEventListener('click', (e) => { e.stopPropagation(); game.startMatch(); });
+$('btn-next-rank')?.addEventListener('click', (e) => { e.stopPropagation(); game.startNextRankMatch(); });

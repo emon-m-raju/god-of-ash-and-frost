@@ -117,11 +117,15 @@ class Raider {
 
     this.hp = this.maxHp;
     this.stun = 0;
+    this.chillTimer = 0;
     this.burnTimer = 0;
     this.burnTickTimer = 0;
     this.burnDps = 14;
     this.guardActive = this.type === 'shield';
     this.guardBroken = false;
+    this.shotCounter = 0;
+    this.nextAttackKind = 'bolt';
+    this.flankAngle = 0;
 
     this.root = new THREE.Group();
     this.root.position.set(spawnPos.x, 0, spawnPos.z);
@@ -879,6 +883,11 @@ class Raider {
     this.burnDps = dps;
   }
 
+  applyChill(duration = 3.5) {
+    if (!this.isAlive()) return;
+    this.chillTimer = Math.max(this.chillTimer, duration);
+  }
+
   isExecuteReady() {
     if (!this.isAlive()) return false;
     if (this.isMiniBoss) {
@@ -1026,7 +1035,7 @@ class Raider {
     return { outcome: 'killed', damageApplied: finalDmg, isHeadshot, name: this.name };
   }
 
-  update(dt, elapsed, player, spawnBolt, callbacks) {
+  update(dt, elapsed, player, spawnBolt, callbacks, spawnFireOrb) {
     if (this.state === 'dead') {
       this.deathTimer += dt;
       this.visual.rotation.x = THREE.MathUtils.lerp(this.visual.rotation.x, -Math.PI / 2, Math.min(1, dt * 8));
@@ -1038,7 +1047,10 @@ class Raider {
     }
 
     this.rim.update(dt, this);
-    if (this.attackCooldown > 0) this.attackCooldown -= dt;
+    if (this.chillTimer > 0) this.chillTimer = Math.max(0, this.chillTimer - dt);
+    const chillMul = this.chillTimer > 0 ? 0.6 : 1.0; // Glacier Frost Gem slows by 40%
+    const effDt = dt * chillMul;
+    if (this.attackCooldown > 0) this.attackCooldown -= effDt;
     if (this.burnTimer > 0) {
       this.burnTimer = Math.max(0, this.burnTimer - dt);
       this.burnTickTimer += dt;
@@ -1108,17 +1120,22 @@ class Raider {
       } else if (this.type === 'marksman') {
         this.yaw += shortestAngleDiff(this.yaw, targetYaw) * Math.min(1, dt * 8);
         if (this.state === 'windup') {
-          this.stateTimer += dt;
+          this.stateTimer += effDt;
           this.telegraphMat.opacity = 0.92;
           this.telegraphOrb.scale.setScalar(1.25 + Math.sin(this.stateTimer * 26) * 0.45);
           this.rightArm.rotation.x = THREE.MathUtils.lerp(this.rightArm.rotation.x, 1.35, Math.min(1, dt * 12));
-          if (this.stateTimer >= 0.65) {
+          const reqDur = this.nextAttackKind === 'fire_orb' ? 1.0 : 0.65;
+          if (this.stateTimer >= reqDur) {
             this.telegraphMat.opacity = 0;
             this.telegraphOrb.scale.setScalar(1);
             this.state = 'engage';
             this.attackCooldown = 2.45 + Math.random() * 0.7;
             this.lastShotTime = elapsed;
-            spawnBolt(this, player.position);
+            if (this.nextAttackKind === 'fire_orb' && spawnFireOrb) {
+              spawnFireOrb(this, this.orbTargetPos || player.position);
+            } else {
+              spawnBolt(this, player.position);
+            }
           }
         } else {
           this.telegraphMat.opacity = 0;
@@ -1128,34 +1145,83 @@ class Raider {
           const sx = -nz * this.strafeDir;
           const sz = nx * this.strafeDir;
 
-          let mx = sx * 0.62;
-          let mz = sz * 0.62;
-          if (dist > 22) {
-            mx += nx * 0.75;
-            mz += nz * 0.75;
-          } else if (dist < 10) {
-            mx -= nx * 0.65;
-            mz -= nz * 0.65;
+          // Tactical Cover-Seeking when injured (HP < 65%): duck behind nearest wall opposite Hero
+          let seekedCover = false;
+          if (this.hp < this.maxHp * 0.65 && this.world.colliders?.length) {
+            let bestCov = null;
+            let bestCDist = 18;
+            for (const c of this.world.colliders) {
+              if (c.maxX - c.minX < 1.8 && c.maxZ - c.minZ < 1.8) continue;
+              const cx = (c.minX + c.maxX) * 0.5;
+              const cz = (c.minZ + c.maxZ) * 0.5;
+              const dToMarks = Math.hypot(cx - this.root.position.x, cz - this.root.position.z);
+              if (dToMarks < bestCDist && Math.hypot(cx - player.position.x, cz - player.position.z) > 6) {
+                bestCDist = dToMarks;
+                bestCov = c;
+              }
+            }
+            if (bestCov) {
+              const cx = (bestCov.minX + bestCov.maxX) * 0.5;
+              const cz = (bestCov.minZ + bestCov.maxZ) * 0.5;
+              const awayX = cx - player.position.x;
+              const awayZ = cz - player.position.z;
+              const aLen = Math.hypot(awayX, awayZ) || 1;
+              const destX = cx + (awayX / aLen) * 2.1 + sx * 0.6;
+              const destZ = cz + (awayZ / aLen) * 2.1 + sz * 0.6;
+              const cdx = destX - this.root.position.x;
+              const cdz = destZ - this.root.position.z;
+              const cDist = Math.hypot(cdx, cdz);
+              if (cDist > 0.65) {
+                this.root.position.x += (cdx / cDist) * this.moveSpeed * 0.85 * chillMul * dt;
+                this.root.position.z += (cdz / cDist) * this.moveSpeed * 0.85 * chillMul * dt;
+                moving = true;
+              }
+              seekedCover = true;
+            }
           }
-          const mLen = Math.hypot(mx, mz) || 1;
-          this.root.position.x += (mx / mLen) * this.moveSpeed * 0.75 * dt;
-          this.root.position.z += (mz / mLen) * this.moveSpeed * 0.75 * dt;
-          moving = true;
+
+          if (!seekedCover) {
+            let mx = sx * 0.72;
+            let mz = sz * 0.72;
+            if (dist > 22) {
+              mx += nx * 0.75;
+              mz += nz * 0.75;
+            } else if (dist < 10) {
+              mx -= nx * 0.65;
+              mz -= nz * 0.65;
+            }
+            const mLen = Math.hypot(mx, mz) || 1;
+            this.root.position.x += (mx / mLen) * this.moveSpeed * 0.75 * chillMul * dt;
+            this.root.position.z += (mz / mLen) * this.moveSpeed * 0.75 * chillMul * dt;
+            moving = true;
+          }
 
           if (this.attackCooldown <= 0 && dist < 30 && player.isAlive()) {
             this.state = 'windup';
             this.stateTimer = 0;
-            const startWarn = new THREE.Vector3(this.root.position.x, 1.35, this.root.position.z);
-            this.vfx.spawnWarningLine(startWarn, player.position.clone().add(new THREE.Vector3(0, 1.15, 0)), {
-              color: 0xff2846,
-              duration: 0.65
-            });
+            this.shotCounter++;
+            if (this.shotCounter % 3 === 2 && spawnFireOrb) {
+              this.nextAttackKind = 'fire_orb';
+              this.orbTargetPos = player.position.clone();
+              this.vfx.spawnWarningRing(this.orbTargetPos, {
+                color: 0xff2218,
+                radius: 3.1,
+                duration: 1.0
+              });
+            } else {
+              this.nextAttackKind = 'bolt';
+              const startWarn = new THREE.Vector3(this.root.position.x, 1.35, this.root.position.z);
+              this.vfx.spawnWarningLine(startWarn, player.position.clone().add(new THREE.Vector3(0, 1.15, 0)), {
+                color: 0xff2846,
+                duration: 0.65
+              });
+            }
           }
         }
       } else if (this.type === 'miniboss' || this.type === 'regionboss') {
         this.yaw += shortestAngleDiff(this.yaw, targetYaw) * Math.min(1, dt * 7);
         if (this.state === 'windup_slam') {
-          this.stateTimer += dt;
+          this.stateTimer += effDt;
           this.telegraphMat.opacity = 0.95;
           this.telegraphOrb.scale.setScalar(1.4 + Math.sin(this.stateTimer * 24) * 0.45);
           this.rightArm.rotation.x = THREE.MathUtils.lerp(this.rightArm.rotation.x, 2.5, Math.min(1, dt * 10));
@@ -1172,7 +1238,7 @@ class Raider {
             }
           }
         } else if (this.state === 'windup') {
-          this.stateTimer += dt;
+          this.stateTimer += effDt;
           this.telegraphMat.opacity = 0.92;
           this.telegraphOrb.scale.setScalar(1.3 + Math.sin(this.stateTimer * 24) * 0.45);
           this.rightArm.rotation.x = THREE.MathUtils.lerp(this.rightArm.rotation.x, 2.2, Math.min(1, dt * 10));
@@ -1190,7 +1256,7 @@ class Raider {
             callbacks?.audio?.playSwing?.(3, true);
           }
         } else if (this.state === 'strike') {
-          this.stateTimer += dt;
+          this.stateTimer += effDt;
           this.rightArm.rotation.x = THREE.MathUtils.lerp(this.rightArm.rotation.x, -0.75, Math.min(1, dt * 18));
           if (this.stateTimer >= 0.34) {
             this.state = 'engage';
@@ -1200,8 +1266,8 @@ class Raider {
           this.telegraphMat.opacity = 0;
           this.rightArm.rotation.x = THREE.MathUtils.lerp(this.rightArm.rotation.x, 0.25, Math.min(1, dt * 8));
           if (dist > 2.9) {
-            this.root.position.x += (toX / dist) * this.moveSpeed * dt;
-            this.root.position.z += (toZ / dist) * this.moveSpeed * dt;
+            this.root.position.x += (toX / dist) * this.moveSpeed * chillMul * dt;
+            this.root.position.z += (toZ / dist) * this.moveSpeed * chillMul * dt;
             moving = true;
           }
           if (dist <= (this.isRegionBoss ? 4.2 : 3.4) && this.attackCooldown <= 0 && player.isAlive()) {
@@ -1223,10 +1289,10 @@ class Raider {
           }
         }
       } else {
-        // Agile Blade Raider & Shield Guardian melee AI with 0.65s telegraph & turn-taking
+        // Agile Blade Raider & Shield Guardian coordinated flank AI with 0.65s telegraph & turn-taking
         this.yaw += shortestAngleDiff(this.yaw, targetYaw) * Math.min(1, dt * 9);
         if (this.state === 'windup') {
-          this.stateTimer += dt;
+          this.stateTimer += effDt;
           this.telegraphMat.opacity = 0.92;
           this.telegraphOrb.scale.setScalar(1.25 + Math.sin(this.stateTimer * 26) * 0.45);
           this.rightArm.rotation.x = THREE.MathUtils.lerp(this.rightArm.rotation.x, 2.2, Math.min(1, dt * 10));
@@ -1241,7 +1307,7 @@ class Raider {
             callbacks?.audio?.playSwing?.(2, true);
           }
         } else if (this.state === 'strike') {
-          this.stateTimer += dt;
+          this.stateTimer += effDt;
           this.rightArm.rotation.x = THREE.MathUtils.lerp(this.rightArm.rotation.x, -0.7, Math.min(1, dt * 18));
           if (this.stateTimer >= 0.28) {
             this.state = 'engage';
@@ -1251,27 +1317,23 @@ class Raider {
           this.telegraphMat.opacity = 0;
           this.rightArm.rotation.x = THREE.MathUtils.lerp(this.rightArm.rotation.x, 0.25, Math.min(1, dt * 8));
           if (!this.canMeleeEngage) {
-            const nx = toX / dist;
-            const nz = toZ / dist;
-            const sx = -nz * this.strafeDir;
-            const sz = nx * this.strafeDir;
-            let mx = sx * 0.65;
-            let mz = sz * 0.65;
-            if (dist > 6.4) {
-              mx += nx * 0.8;
-              mz += nz * 0.8;
-            } else if (dist < 4.8) {
-              mx -= nx * 0.7;
-              mz -= nz * 0.7;
+            // Coordinate distributed angular flank slot around Hero instead of stacking!
+            const flankAng = (player.yaw || 0) + (this.flankAngle || 1.2);
+            const flankR = 5.2;
+            const targetFx = player.position.x + Math.sin(flankAng) * flankR;
+            const targetFz = player.position.z + Math.cos(flankAng) * flankR;
+            const fdx = targetFx - this.root.position.x;
+            const fdz = targetFz - this.root.position.z;
+            const fDist = Math.hypot(fdx, fdz);
+            if (fDist > 0.75) {
+              this.root.position.x += (fdx / fDist) * this.moveSpeed * 0.72 * chillMul * dt;
+              this.root.position.z += (fdz / fDist) * this.moveSpeed * 0.72 * chillMul * dt;
+              moving = true;
             }
-            const mLen = Math.hypot(mx, mz) || 1;
-            this.root.position.x += (mx / mLen) * this.moveSpeed * 0.68 * dt;
-            this.root.position.z += (mz / mLen) * this.moveSpeed * 0.68 * dt;
-            moving = true;
           } else {
             if (dist > 2.25) {
-              this.root.position.x += (toX / dist) * this.moveSpeed * dt;
-              this.root.position.z += (toZ / dist) * this.moveSpeed * dt;
+              this.root.position.x += (toX / dist) * this.moveSpeed * chillMul * dt;
+              this.root.position.z += (toZ / dist) * this.moveSpeed * chillMul * dt;
               moving = true;
             }
             if (dist <= 2.6 && this.attackCooldown <= 0 && player.isAlive()) {
@@ -1395,10 +1457,13 @@ export class EnemyManager {
     this.voidKing = null;
     this.voidKingSpawned = false;
     this.enemyBolts = [];
+    this.fireOrbs = [];
 
     this.boltGeo = new THREE.CylinderGeometry(0.05, 0.05, 0.9, 6);
     this.boltGeo.rotateX(Math.PI / 2);
     this.boltMat = new THREE.MeshBasicMaterial({ color: 0xff3b52 });
+    this.fireOrbGeo = new THREE.SphereGeometry(0.28, 10, 8);
+    this.fireOrbMat = new THREE.MeshBasicMaterial({ color: 0xff5518 });
   }
 
   clear() {
@@ -1411,6 +1476,8 @@ export class EnemyManager {
     this.voidKingSpawned = false;
     for (const b of this.enemyBolts) this.scene.remove(b.mesh);
     this.enemyBolts = [];
+    for (const o of this.fireOrbs) this.scene.remove(o.mesh);
+    this.fireOrbs = [];
   }
 
   _pickWaveSpawn(playerPos, index, total) {
@@ -1575,12 +1642,29 @@ export class EnemyManager {
     });
   }
 
+  _spawnFireOrb(shooter, targetPos) {
+    const start = new THREE.Vector3(shooter.position.x, 1.65, shooter.position.z);
+    const mesh = new THREE.Mesh(this.fireOrbGeo, this.fireOrbMat);
+    mesh.position.copy(start);
+    this.scene.add(mesh);
+    this.fireOrbs.push({
+      mesh,
+      start,
+      target: targetPos.clone(),
+      timer: 0,
+      delay: 1.0
+    });
+  }
+
   update(dt, elapsed, player, callbacks) {
-    // Limit simultaneous melee attackers so raiders take turns engaging
+    // Limit simultaneous melee attackers & distribute flank angles so raiders never stack
+    const flankSlots = [-0.95, 0.95, -1.9, 1.9, Math.PI, -0.48, 0.48];
+    let flankIdx = 0;
     let activeMelee = null;
     for (const e of this.enemies) {
       if (!e.isVoidKing && (e.type === 'blade' || e.type === 'shield') && e.isAlive()) {
         e.canMeleeEngage = false;
+        e.flankAngle = flankSlots[flankIdx++ % flankSlots.length];
         if (!activeMelee && (e.state === 'windup' || e.state === 'strike')) {
           activeMelee = e;
         }
@@ -1617,7 +1701,14 @@ export class EnemyManager {
       if (e.isVoidKing) {
         e.update(dt, player, this.enemies, callbacks);
       } else {
-        e.update(dt, elapsed, player, (shooter, tPos) => this._spawnEnemyBolt(shooter, tPos), callbacks);
+        e.update(
+          dt,
+          elapsed,
+          player,
+          (shooter, tPos) => this._spawnEnemyBolt(shooter, tPos),
+          callbacks,
+          (shooter, tPos) => this._spawnFireOrb(shooter, tPos)
+        );
         if (e.removed) {
           e.destroy();
           this.enemies.splice(i, 1);
@@ -1625,7 +1716,7 @@ export class EnemyManager {
       }
     }
 
-    // Soft enemy-vs-enemy separation
+    // Strong enemy-vs-enemy separation so melee squads never stack inside one spot
     for (let i = 0; i < this.enemies.length; i++) {
       const a = this.enemies[i];
       if (!a.isAlive()) continue;
@@ -1634,10 +1725,10 @@ export class EnemyManager {
         if (!b.isAlive()) continue;
         const dx = b.position.x - a.position.x;
         const dz = b.position.z - a.position.z;
-        const minD = a.radius + b.radius + 0.2;
+        const minD = a.radius + b.radius + 0.55;
         const d = Math.hypot(dx, dz);
         if (d > 0.001 && d < minD) {
-          const push = (minD - d) * 0.45;
+          const push = (minD - d) * 0.62;
           const nx = dx / d;
           const nz = dz / d;
           a.position.x -= nx * push;
@@ -1645,6 +1736,27 @@ export class EnemyManager {
           b.position.x += nx * push;
           b.position.z += nz * push;
         }
+      }
+    }
+
+    // Update Telegraphed Marksman Fire Orbs (1.0s arc -> red ring blast)
+    for (let i = this.fireOrbs.length - 1; i >= 0; i--) {
+      const orb = this.fireOrbs[i];
+      orb.timer += dt;
+      const p = Math.min(1, orb.timer / orb.delay);
+      orb.mesh.position.x = THREE.MathUtils.lerp(orb.start.x, orb.target.x, p);
+      orb.mesh.position.z = THREE.MathUtils.lerp(orb.start.z, orb.target.z, p);
+      orb.mesh.position.y = THREE.MathUtils.lerp(orb.start.y, 0.25, p) + Math.sin(p * Math.PI) * 4.8;
+      orb.mesh.rotation.y += 8 * dt;
+      if (orb.timer >= orb.delay) {
+        this.vfx.spawnRing(orb.target, { color: 0xff3b1f, startScale: 0.5, endScale: 3.2, duration: 0.35 });
+        this.vfx.spawnBurst(orb.target.clone().add(new THREE.Vector3(0, 0.4, 0)), 14, 'orange', 7.0);
+        callbacks?.audio?.playExplosion?.();
+        if (player.isAlive() && Math.hypot(player.position.x - orb.target.x, player.position.z - orb.target.z) <= 3.1) {
+          player.receiveDamage(11, callbacks, orb.target);
+        }
+        this.scene.remove(orb.mesh);
+        this.fireOrbs.splice(i, 1);
       }
     }
 

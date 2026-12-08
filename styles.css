@@ -631,6 +631,10 @@ body.camera-dragging #game-canvas {
 }
 
 .buff-pill.overcharge { border-color: #ffd24a; color: #ffe57a; box-shadow: 0 0 10px rgba(255, 210, 74, 0.45); }
+.buff-pill.warcry { border-color: #ffb838; color: #ffe27a; background: rgba(112, 68, 10, 0.85); box-shadow: 0 0 10px rgba(255, 194, 52, 0.45); }
+.buff-pill.gem-frost { border-color: #46e6ff; color: #a8f6ff; }
+.buff-pill.gem-lightning { border-color: #9e7bff; color: #d8c8ff; }
+.buff-pill.gem-vampiric { border-color: #ff4260; color: #ffabb8; }
 .buff-pill.fury { border-color: #ff6b2b; color: #ffab7a; }
 .buff-pill.vitality { border-color: #3ee87a; color: #8dffb3; }
 .buff-pill.counter { border-color: #ffe24a; color: #fff29a; background: rgba(140, 82, 12, 0.85); }
@@ -934,6 +938,20 @@ body.camera-dragging #game-canvas {
   border-color: #c084fc;
   background: radial-gradient(circle, rgba(139, 45, 226, 0.82), rgba(22, 168, 198, 0.75));
   box-shadow: 0 3px 14px rgba(168, 85, 247, 0.42);
+}
+
+.act-warcry {
+  right: 152px;
+  bottom: 72px;
+  width: 54px;
+  height: 54px;
+  border-color: #ffd24a;
+  background: radial-gradient(circle, rgba(235, 155, 28, 0.88), rgba(116, 56, 10, 0.84));
+  box-shadow: 0 3px 14px rgba(255, 200, 56, 0.45);
+}
+
+.act-warcry .btn-main {
+  font-size: 8.5px;
 }
 
 .act-execute {
@@ -1505,38 +1523,54 @@ body.camera-dragging #game-canvas {
   position: fixed;
   inset: 0;
   z-index: 50;
-  background: #000000;
+  background: linear-gradient(180deg, rgba(8, 14, 24, 0.08) 0%, rgba(8, 14, 24, 0.42) 55%, rgba(6, 10, 18, 0.9) 100%);
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   justify-content: center;
-  padding: 20px;
+  padding: 18px 18px max(22px, env(safe-area-inset-bottom));
+  pointer-events: auto;
 }
 
-.black-end-content {
+.black-end-content.podium-card {
   text-align: center;
-  max-width: 420px;
+  width: min(500px, 95vw);
+  background: rgba(12, 19, 32, 0.88);
+  backdrop-filter: blur(8px);
+  border: 1.5px solid rgba(255, 212, 74, 0.58);
+  border-radius: 16px;
+  padding: 14px 18px;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.55);
+}
+
+.podium-actions {
+  display: grid;
+  grid-template-columns: 1fr 1.35fr;
+  gap: 10px;
 }
 
 .booyah-tag {
-  font-size: 12px;
-  font-weight: 800;
+  font-size: 11px;
+  font-weight: 900;
   letter-spacing: 2px;
   color: #ffcf5c;
-  margin-bottom: 12px;
+  margin-bottom: 4px;
 }
 
 .the-end-title {
-  font-size: clamp(38px, 8vw, 62px);
+  font-size: clamp(26px, 5.5vw, 40px);
   font-weight: 900;
-  letter-spacing: 6px;
-  color: #ffffff;
-  margin-bottom: 16px;
+  letter-spacing: 4px;
+  background: linear-gradient(180deg, #fff6d6, #ffbe3b);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  margin-bottom: 4px;
 }
 
 .end-stats {
-  font-size: 13px;
-  color: #aebfd4;
-  margin-bottom: 24px;
+  font-size: 12px;
+  color: #cddced;
+  margin-bottom: 10px;
 }
 
 /* ---------- Mobile Landscape & Portrait Responsive Rules ---------- */
@@ -1567,6 +1601,7 @@ body.camera-dragging #game-canvas {
   .act-attack .btn-main { font-size: 12px; }
   .act-heavy { width: 52px; height: 52px; right: 86px; }
   .act-pounce { width: 54px; height: 54px; right: 70px; bottom: 74px; }
+  .act-warcry { width: 46px; height: 46px; right: 136px; bottom: 66px; }
   .act-quickshot { width: 50px; height: 50px; right: 10px; bottom: 90px; }
   .act-dodge { width: 44px; height: 44px; right: 144px; }
   .act-execute { bottom: 148px; font-size: 11px; padding: 5px 12px; }

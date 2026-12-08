@@ -143,6 +143,7 @@ export class VoidKingBoss {
 
     this.projectiles = [];
     this.meteors = [];
+    this.shieldCrystals = [];
   }
 
   _buildModel() {
@@ -258,6 +259,15 @@ export class VoidKingBoss {
     this.torso = new THREE.Group();
     this.torso.position.y = 1.06;
     this.visual.add(this.torso);
+
+    // Translucent Void Barrier Aura visible while Phase 2 Shield Crystals stand
+    this.shieldBubble = new THREE.Mesh(
+      new THREE.SphereGeometry(1.18, 12, 8),
+      new THREE.MeshBasicMaterial({ color: 0xc84dff, wireframe: true, transparent: true, opacity: 0.26 })
+    );
+    this.shieldBubble.position.y = 0.08;
+    this.shieldBubble.visible = false;
+    this.torso.add(this.shieldBubble);
 
     const torsoPts = [
       new THREE.Vector2(0.001, -0.38),
@@ -643,10 +653,12 @@ export class VoidKingBoss {
     this.rim.flash(this, 0xd058ff);
 
     const isCrit = this.state === 'stunned';
-    const finalDmg = Math.round(damage * (isCrit ? 2.0 : 1.0));
+    const shielded = this.getActiveCrystalCount() > 0;
+    const shieldMul = shielded ? 0.32 : 1.0;
+    const finalDmg = Math.max(4, Math.round(damage * (isCrit ? 2.0 : 1.0) * shieldMul));
     this.hp = Math.max(0, this.hp - finalDmg);
     this.hitFlashTimer = 0.14;
-    if (this.state !== 'stunned') {
+    if (this.state !== 'stunned' && !shielded) {
       this.stun = Math.min(this.maxStun, this.stun + stagger);
     }
 
@@ -660,8 +672,8 @@ export class VoidKingBoss {
     this.vfx.spawnBurst(this.root.position.clone().add(new THREE.Vector3(0, 2.0, 0)), isHeavy ? 14 : 8, 'amethyst', 7);
     this.vfx.spawnCallout(
       this.root.position.clone().add(new THREE.Vector3(0, 3.4, 0)),
-      isCrit ? `CRIT! ${finalDmg}` : `${finalDmg}`,
-      isCrit ? 'callout-crit' : isHeavy ? 'callout-heavy' : 'callout-dmg'
+      shielded ? `SHIELDED (${finalDmg}) · SHOOT CRYSTALS!` : isCrit ? `CRIT! ${finalDmg}` : `${finalDmg}`,
+      shielded ? 'callout-frost' : isCrit ? 'callout-crit' : isHeavy ? 'callout-heavy' : 'callout-dmg'
     );
 
     // Phase Transitions!
@@ -670,11 +682,13 @@ export class VoidKingBoss {
       this.phase = 2;
       this.name = 'THE VOID KING · CORRUPTED REFLECTION';
       this.moveSpeed = 4.3;
+      this.spawnShieldCrystals();
       this.vfx.spawnRing(this.root.position, { color: 0xc84dff, startScale: 0.8, endScale: 7.5, duration: 0.6 });
-      this.vfx.spawnCallout(this.root.position.clone().add(new THREE.Vector3(0, 4.0, 0)), 'PHASE II: CORRUPTED REFLECTION!', 'callout-unblockable', 1.5);
+      this.vfx.spawnCallout(this.root.position.clone().add(new THREE.Vector3(0, 4.0, 0)), 'PHASE II · VOID SHIELD CRYSTALS!', 'callout-unblockable', 1.6);
       audio?.playBossRedWarning?.();
     } else if (this.phase === 2 && pct <= 0.33 && this.hp > 0) {
       this.phase = 3;
+      this._clearShieldCrystals();
       this.name = 'THE VOID KING · CATACLYSM UNBOUND';
       this.moveSpeed = 4.8;
       this.vfx.spawnRing(this.root.position, { color: 0xff2846, startScale: 0.8, endScale: 8.5, duration: 0.7 });
@@ -687,6 +701,7 @@ export class VoidKingBoss {
       this.telegraphMat.opacity = 0;
       this._clearProjectiles();
       this._clearMeteors();
+      this._clearShieldCrystals();
       audio?.playBossVictory?.();
       this.vfx.spawnBurst(this.root.position.clone().add(new THREE.Vector3(0, 2.0, 0)), 36, 'amethyst', 10);
       return { outcome: 'killed', damageApplied: finalDmg };
@@ -784,6 +799,83 @@ export class VoidKingBoss {
     this.meteors = [];
   }
 
+  spawnShieldCrystals() {
+    this._clearShieldCrystals();
+    for (let i = 0; i < 2; i++) {
+      const grp = new THREE.Group();
+      const crystal = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.46, 0),
+        new THREE.MeshBasicMaterial({ color: 0x38efff })
+      );
+      const halo = new THREE.Mesh(
+        new THREE.TorusGeometry(0.62, 0.04, 6, 16),
+        new THREE.MeshBasicMaterial({ color: 0xd058ff })
+      );
+      grp.add(crystal, halo);
+      this.scene.add(grp);
+      this.shieldCrystals.push({
+        mesh: grp,
+        halo,
+        pos: grp.position,
+        hp: 45,
+        angle: i * Math.PI,
+        alive: true
+      });
+    }
+    if (this.shieldBubble) this.shieldBubble.visible = true;
+  }
+
+  getActiveCrystalCount() {
+    let n = 0;
+    for (const c of this.shieldCrystals) if (c.alive) n++;
+    return n;
+  }
+
+  getNearestCrystal(fromPos) {
+    let best = null;
+    let bestD = Infinity;
+    for (const c of this.shieldCrystals) {
+      if (!c.alive) continue;
+      const d = c.pos.distanceTo(fromPos);
+      if (d < bestD) {
+        bestD = d;
+        best = c;
+      }
+    }
+    return best;
+  }
+
+  hitShieldCrystal(crystal, rawDmg, audio) {
+    if (!crystal || !crystal.alive) return false;
+    crystal.hp -= rawDmg;
+    this.vfx.spawnBurst(crystal.pos.clone(), 10, 'cyan', 6.5);
+    audio?.playBladeClang?.();
+    if (crystal.hp <= 0) {
+      crystal.alive = false;
+      this.scene.remove(crystal.mesh);
+      this.vfx.spawnRing(crystal.pos, { color: 0x38efff, startScale: 0.4, endScale: 3.2, duration: 0.35 });
+      this.vfx.spawnCallout(crystal.pos.clone().add(new THREE.Vector3(0, 0.5, 0)), 'SHIELD CRYSTAL SHATTERED!', 'callout-frost', 1.0);
+      audio?.playGuardBreak?.();
+      if (this.getActiveCrystalCount() === 0) {
+        if (this.shieldBubble) this.shieldBubble.visible = false;
+        this.stun = Math.min(this.maxStun, this.stun + 50);
+        audio?.playBossInterrupt?.();
+        this.vfx.spawnCallout(this.root.position.clone().add(new THREE.Vector3(0, 3.8, 0)), 'VOID SHIELD BROKEN!', 'callout-parry', 1.25);
+      }
+      return true;
+    }
+    this.vfx.spawnCallout(crystal.pos.clone().add(new THREE.Vector3(0, 0.4, 0)), `CRYSTAL -${Math.round(rawDmg)}`, 'callout-frost', 0.65);
+    return false;
+  }
+
+  _clearShieldCrystals() {
+    for (const c of this.shieldCrystals) {
+      if (c.alive) this.scene.remove(c.mesh);
+    }
+    this.shieldCrystals = [];
+    if (this.shieldBubble) this.shieldBubble.visible = false;
+  }
+
   update(dt, player, _allEnemies, callbacks) {
     // Update projectiles & Phase 3 Void Meteors
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
@@ -825,6 +917,22 @@ export class VoidKingBoss {
     }
 
     this.bossClock += dt;
+
+    // Orbit active Phase 2 Void Shield Crystals around the Void King
+    for (const c of this.shieldCrystals) {
+      if (!c.alive) continue;
+      c.angle += dt * 1.85;
+      c.pos.set(
+        this.root.position.x + Math.cos(c.angle) * 2.85,
+        2.15 + Math.sin(this.bossClock * 3.0 + c.angle) * 0.25,
+        this.root.position.z + Math.sin(c.angle) * 2.85
+      );
+      c.mesh.rotation.y += dt * 4.5;
+      c.halo.rotation.x += dt * 3.2;
+    }
+    if (this.shieldBubble && this.shieldBubble.visible) {
+      this.shieldBubble.rotation.y += dt * 1.4;
+    }
 
     if (this.state === 'defeated_kneel') {
       // Dramatic kneeling pose for Ending Cutscene!
@@ -1034,6 +1142,7 @@ export class VoidKingBoss {
   destroy() {
     this._clearProjectiles();
     this._clearMeteors();
+    this._clearShieldCrystals();
     this.scene.remove(this.root);
   }
 }

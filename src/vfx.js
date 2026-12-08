@@ -195,6 +195,26 @@ export class VFXManager {
     if (this.particleCursor >= this.particleLimit) this.particleCursor = 0;
   }
 
+  setParticleScale(scale = 1.0) {
+    const s = Math.max(0.35, Math.min(1.0, scale));
+    this.particleLimit = Math.max(40, Math.floor(this.particles.length * s));
+    if (this.particleCursor >= this.particleLimit) this.particleCursor = 0;
+  }
+
+  spawnConfettiBurst(pos, count = 18) {
+    const kinds = ['gold', 'cyan', 'crimson', 'amethyst', 'frost'];
+    for (let i = 0; i < count; i++) {
+      const kind = kinds[i % kinds.length];
+      this.spawnBurst(
+        pos.clone().add(new THREE.Vector3((Math.random() - 0.5) * 4.5, Math.random() * 2.5, (Math.random() - 0.5) * 4.5)),
+        1,
+        kind,
+        5.8,
+        5.5
+      );
+    }
+  }
+
   spawnBurst(pos, count = 12, kind = 'orange', speed = 6.5, gravity = 14) {
     const mat = this.particleMats[kind] || this.particleMats.orange;
     const total = this.fast ? Math.max(1, Math.ceil(count * 0.5)) : count;

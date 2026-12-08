@@ -132,10 +132,16 @@
             <small>G</small>
           </button>
 
-          <button id="btn-pounce" class="act-btn act-pounce" type="button" title="Shadow Pounce [1 / V]">
+          <button id="btn-pounce" class="act-btn act-pounce" type="button" title="Shadow Pounce [1]">
             <span class="btn-main">POUNCE</span>
-            <span class="btn-key">1 / V</span>
+            <span class="btn-key">1</span>
             <span id="pounce-cd" class="btn-cd hidden">7.0</span>
+          </button>
+
+          <button id="btn-warcry" class="act-btn act-warcry" type="button" title="War Cry Buff [V]: +40% ATK SPD &amp; +30% DMG (8s)">
+            <span class="btn-main">WAR CRY</span>
+            <span class="btn-key">V</span>
+            <span id="warcry-cd" class="btn-cd hidden">22</span>
           </button>
 
           <button id="btn-quickshot" class="act-btn act-quickshot" type="button" title="Quick Shot [2 / R]">
@@ -246,7 +252,7 @@
         <button id="btn-start-match" class="primary-btn" type="button">DROP INTO BATTLE</button>
 
         <div class="controls-hint">
-          <span><b>PC / LAPTOP:</b> Free Mouse Cursor — Click Any Fight Button Directly! · Right-Click Drag or Q/E Rotate Camera · WASD Move · J/F/1/2/Space/G/H Hotkeys</span>
+          <span><b>PC / LAPTOP:</b> Free Mouse Cursor — Click Any Fight Button Directly! · Right-Click Drag or Q/E Rotate Camera · WASD Move · J/F/1/2/V/Space/G/H Hotkeys</span>
           <span><b>MOBILE:</b> Left Thumb Move (Up = Sprint) · Right Thumb Camera Drag &amp; Large Auto-Target Fight Buttons</span>
         </div>
       </div>
@@ -311,16 +317,19 @@
       </div>
     </div>
 
-    <!-- Final Cut-to-Black Victory Screen -->
-    <div id="black-end-overlay" class="black-end-overlay hidden">
-      <div class="black-end-content">
-        <div class="booyah-tag">VICTORY ROYALE · MATCH MVP SCORECARD</div>
-        <h1 class="the-end-title">THE END</h1>
+    <!-- Champion Victory Podium Overlay (Showcases live 3D Sunlit Dais Hero & Panther) -->
+    <div id="black-end-overlay" class="black-end-overlay podium-overlay hidden">
+      <div class="black-end-content podium-card">
+        <div class="booyah-tag">CHAMPION VICTORY PODIUM · BOOYAH!</div>
+        <h1 class="the-end-title">CHAMPION</h1>
         <div id="victory-mvp" class="mvp-pill">MVP RATING: S+</div>
         <p id="end-stats" class="end-stats"></p>
         <div id="victory-scorecard" class="mvp-scorecard"></div>
         <div id="victory-rank-text" class="rank-summary-line"></div>
-        <button id="btn-end-replay" class="primary-btn" type="button">DROP AGAIN</button>
+        <div class="podium-actions">
+          <button id="btn-end-replay" class="secondary-btn" type="button">PLAY AGAIN</button>
+          <button id="btn-next-rank" class="primary-btn" type="button">NEXT RANK ›</button>
+        </div>
       </div>
     </div>
   </div>

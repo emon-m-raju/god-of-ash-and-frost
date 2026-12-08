@@ -39,6 +39,8 @@ export class ShadowPantherCompanion {
     this.target = null;
     this.frenzyStrikesLeft = 0;
     this.frenzyTick = 0;
+    this.roarTimer = 0;
+    this.victoryMode = false;
   }
 
   _buildMesh() {
@@ -281,10 +283,45 @@ export class ShadowPantherCompanion {
     this.stateTimer = 0;
     this.target = null;
     this.frenzyStrikesLeft = 0;
+    this.roarTimer = 0;
+    this.victoryMode = false;
     this.root.position.set(heroPos.x - 1.5, 0, heroPos.z + 1.2);
     this.visual.position.set(0, 0, 0);
     this.visual.rotation.set(0, 0, 0);
     this.root.visible = true;
+  }
+
+  triggerRoar() {
+    this.roarTimer = 0.85;
+    this.vfx.spawnRing(this.root.position, { color: 0xffd24a, startScale: 0.3, endScale: 2.8, duration: 0.35 });
+    this.vfx.spawnBurst(this.root.position.clone().add(new THREE.Vector3(0, 0.9, 0)), 14, 'gold', 6.5);
+  }
+
+  triggerLaunchJump() {
+    this.state = 'follow';
+    this.vfx.spawnBurst(this.root.position.clone().add(new THREE.Vector3(0, 0.5, 0)), 10, 'cyan', 5.5);
+  }
+
+  poseVictory(elapsed, daisPos) {
+    this.victoryMode = true;
+    this.root.visible = true;
+    this.root.position.set(daisPos.x - 1.35, 0.7, daisPos.z + 0.35);
+    this.yaw = 0.25;
+    this.root.rotation.y = this.yaw;
+    this.visual.position.y = 0;
+    this.visual.rotation.set(0, 0, 0);
+    const breath = Math.sin(elapsed * 2.4);
+    if (this.spineGroup) this.spineGroup.position.y = 0.64 + breath * 0.012;
+    if (this.headGroup) {
+      this.headGroup.rotation.x = -0.14 + breath * 0.04;
+      this.headGroup.rotation.y = Math.sin(elapsed * 0.9) * 0.14;
+    }
+    if (this.tailSegs) {
+      for (let i = 0; i < this.tailSegs.length; i++) {
+        this.tailSegs[i].rotation.y = Math.sin(elapsed * 3.2 - i * 0.8) * (0.2 + i * 0.05);
+        this.tailSegs[i].rotation.x = -0.18;
+      }
+    }
   }
 
   triggerFrenzy(target, endPos, heroYaw) {
@@ -321,6 +358,10 @@ export class ShadowPantherCompanion {
 
     let hitStop = 0;
     if (this.autoCooldown > 0) this.autoCooldown -= dt;
+    if (this.roarTimer > 0) this.roarTimer = Math.max(0, this.roarTimer - dt);
+
+    // Synchronize panther aerial altitude alongside Hero during Launch Pad jumps
+    const followLaunch = Boolean(player.launchAirborne || player.position.y > 0.25);
 
     if (this.state === 'frenzy_leap') {
       this.stateTimer += dt;
@@ -453,11 +494,12 @@ export class ShadowPantherCompanion {
     }
 
     world?.resolveObstacles?.(this.root.position, 0.42);
+    this.root.position.y = followLaunch ? Math.max(0, player.position.y - 0.15) : 0;
     this.root.rotation.y = this.yaw;
 
     // Quadruped trot, spine arch, head stabilization & S-curve tail animation
     const moving = this.state !== 'follow' || player.isMoving;
-    const isLeaping = this.state === 'frenzy_leap' || this.state === 'auto_leap';
+    const isLeaping = this.state === 'frenzy_leap' || this.state === 'auto_leap' || followLaunch;
     this.walkPhase += dt * (isLeaping ? 18 : moving ? 15 : 4.2);
 
     const stride = moving ? Math.sin(this.walkPhase) * 0.56 : Math.sin(this.walkPhase) * 0.06;
@@ -490,7 +532,8 @@ export class ShadowPantherCompanion {
       this.spineGroup.rotation.x = isLeaping ? 0.12 : moving ? Math.cos(this.walkPhase) * 0.06 : 0;
     }
     if (this.headGroup) {
-      this.headGroup.rotation.x = -0.06 + (moving ? -Math.cos(this.walkPhase) * 0.05 : spineBreath * 0.03);
+      const roarTilt = this.roarTimer > 0 ? 0.42 * Math.sin((this.roarTimer / 0.85) * Math.PI) : 0;
+      this.headGroup.rotation.x = -0.06 + roarTilt + (moving ? -Math.cos(this.walkPhase) * 0.05 : spineBreath * 0.03);
       this.headGroup.rotation.y = Math.sin(elapsed * 1.4) * 0.08;
     }
     if (this.tailSegs) {

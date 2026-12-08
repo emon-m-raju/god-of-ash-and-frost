@@ -252,7 +252,7 @@ function buildRunicCleaverMesh() {
   const runeStrip = new THREE.Mesh(new THREE.TubeGeometry(runeCurve, 12, 0.014, 6, false), runeMat);
   g.add(runeStrip);
 
-  return { group: g, tassel, bladeGeo };
+  return { group: g, tassel, bladeGeo, runeMat };
 }
 
 function buildWristCrossbowMesh() {
@@ -910,6 +910,7 @@ export class Player {
     const cleaverData = buildRunicCleaverMesh();
     this.cleaverMesh = cleaverData.group;
     this.cleaverTassel = cleaverData.tassel;
+    this.cleaverRuneMat = cleaverData.runeMat;
     this.cleaverMesh.position.set(0, -0.28, -0.04);
     this.cleaverMesh.rotation.x = -Math.PI * 0.44;
     this.cleaverAuraMat = new THREE.MeshBasicMaterial({
@@ -923,11 +924,23 @@ export class Player {
     this.cleaverAura.scale.set(2.2, 1.03, 1.12);
     this.cleaverAura.visible = false;
     this.cleaverMesh.add(this.cleaverAura);
+
+    // Socketed Elemental Gem on Cleaver Guard
+    this.gemSocketMat = new THREE.MeshBasicMaterial({ color: 0x3ee8ff });
+    this.cleaverGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.044, 0), this.gemSocketMat);
+    this.cleaverGem.position.set(0, 0.19, -0.04);
+    this.cleaverGem.visible = false;
+    this.cleaverMesh.add(this.cleaverGem);
+
     this.rightForearm.add(this.cleaverMesh);
 
     this.crossbowMesh = buildWristCrossbowMesh();
     this.crossbowMesh.position.set(-0.075, -0.15, -0.14);
     this.crossbowMesh.rotation.x = Math.PI * 0.46;
+    this.crossbowGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.032, 0), this.gemSocketMat);
+    this.crossbowGem.position.set(0, 0.04, -0.22);
+    this.crossbowGem.visible = false;
+    this.crossbowMesh.add(this.crossbowGem);
     this.leftForearm.add(this.crossbowMesh);
 
     // Slot 2: Leviathan Frost-Fire Axe
@@ -1106,6 +1119,67 @@ export class Player {
     else if (kind === 'vitality') this.vitalityBuffTimer = Math.max(this.vitalityBuffTimer, duration);
   }
 
+  equipGem(gemKind) {
+    if (!['frost', 'lightning', 'vampiric'].includes(gemKind)) return;
+    this.activeGem = gemKind;
+    const gemColors = { frost: 0x3ee8ff, lightning: 0xa882ff, vampiric: 0xff3658 };
+    const col = gemColors[gemKind];
+    if (this.gemSocketMat) this.gemSocketMat.color.setHex(col);
+    if (this.cleaverRuneMat) this.cleaverRuneMat.color.setHex(col);
+    if (this.cleaverGem) this.cleaverGem.visible = true;
+    if (this.crossbowGem) this.crossbowGem.visible = true;
+  }
+
+  triggerWarCry() {
+    if (!this.isAlive() || this.warCryCooldown > 0) return false;
+    this.warCryCooldown = this.warCryMaxCooldown;
+    this.warCryTimer = 8.0;
+    this.warCryAnimTimer = 0.72;
+    this.companion?.triggerRoar?.();
+    this.audio.playWarCry?.();
+    this.vfx.spawnRing(this.root.position, { color: 0xffd24a, startScale: 0.5, endScale: 6.2, duration: 0.48 });
+    this.vfx.spawnBurst(this.root.position.clone().add(new THREE.Vector3(0, 1.5, 0)), 22, 'gold', 8.5);
+    this.vfx.spawnCallout(this.root.position.clone().add(new THREE.Vector3(0, 2.5, 0)), 'WAR CRY! +40% SPD / +30% DMG', 'callout-gold', 1.3);
+    return true;
+  }
+
+  triggerLaunchPad(padPos) {
+    if (!this.isAlive()) return false;
+    this.vy = 18.2;
+    this.isGrounded = false;
+    this.crouching = false;
+    this.launchAirborne = true;
+    this.aerialSlamArmed = false;
+    const tx = -this.root.position.x * 0.45 - Math.sin(this.yaw);
+    const tz = -this.root.position.z * 0.45 - Math.cos(this.yaw);
+    const len = Math.hypot(tx, tz) || 1;
+    this.launchVel.set((tx / len) * 16.5, 0, (tz / len) * 16.5);
+    if (padPos) {
+      this.vfx.spawnBurst(padPos.clone().add(new THREE.Vector3(0, 0.6, 0)), 18, 'cyan', 8.0);
+    }
+    this.companion?.triggerLaunchJump?.();
+    return true;
+  }
+
+  poseVictory(elapsed, daisPos) {
+    this.root.position.set(daisPos.x + 0.45, 0.7, daisPos.z);
+    this.yaw = 0;
+    this.root.rotation.y = 0;
+    this.visual.position.set(0, 0, 0);
+    this.visual.rotation.set(0, 0, 0);
+    this.meleeTimer = 0;
+    this.warCryAnimTimer = 0;
+    this.crouching = false;
+    this.isGrounded = true;
+    this.activeSlot = 1;
+    this._syncWeaponMeshes();
+    this.animateIdle(0.016, elapsed);
+    // Proud ceremonial blade-ready victory stance
+    this.rightArm.rotation.x = 1.05 + Math.sin(elapsed * 1.8) * 0.05;
+    this.rightForearm.rotation.x = 0.25;
+    this.companion?.poseVictory?.(elapsed, daisPos);
+  }
+
   get counterReady() {
     return this.counterTimer > 0;
   }
@@ -1153,6 +1227,17 @@ export class Player {
     this.heavyCooldown = 0;
     this.heavyMaxCooldown = 1.4;
     this.pounceCooldown = 0;
+    this.warCryCooldown = 0;
+    this.warCryMaxCooldown = 22;
+    this.warCryTimer = 0;
+    this.warCryAnimTimer = 0;
+    this.activeGem = null;
+    if (this.cleaverRuneMat) this.cleaverRuneMat.color.setHex(0x28f5ff);
+    if (this.cleaverGem) this.cleaverGem.visible = false;
+    if (this.crossbowGem) this.crossbowGem.visible = false;
+    this.launchAirborne = false;
+    this.launchVel = new THREE.Vector3();
+    this.aerialSlamArmed = false;
     this.counterTimer = 0;
     this.overchargeTimer = 0;
     this.swiftnessTimer = 0;
@@ -1457,8 +1542,8 @@ export class Player {
   }
 
   _fireQuickBolt(cameraYaw, aimTargetPoint, autoShotTarget) {
-    const spdMul = this.overchargeTimer > 0 ? 1.5 : 1.0;
-    this.fireCooldown = 0.25 / spdMul;
+    const atkSpdMul = (this.overchargeTimer > 0 ? 1.5 : 1.0) * (this.warCryTimer > 0 ? 1.4 : 1.0);
+    this.fireCooldown = 0.25 / atkSpdMul;
 
     let targetPos = aimTargetPoint;
     let lockTarget = null;
@@ -1468,11 +1553,17 @@ export class Player {
       if (Math.hypot(dx, dz) <= 32) {
         this.yaw = Math.atan2(-dx, -dz);
         lockTarget = autoShotTarget;
-        targetPos = new THREE.Vector3(
-          autoShotTarget.position.x,
-          autoShotTarget.position.y + (autoShotTarget.isBoss ? 2.2 : 1.28),
-          autoShotTarget.position.z
-        );
+        // If Void King has orbiting Shield Crystals in Phase 2, lock onto the active crystal!
+        const activeCrystal = autoShotTarget.getNearestCrystal?.(this.root.position);
+        if (activeCrystal) {
+          targetPos = activeCrystal.pos.clone();
+        } else {
+          targetPos = new THREE.Vector3(
+            autoShotTarget.position.x,
+            autoShotTarget.position.y + (autoShotTarget.isBoss ? 2.2 : 1.28),
+            autoShotTarget.position.z
+          );
+        }
       } else {
         this.yaw = cameraYaw;
       }
@@ -1487,9 +1578,17 @@ export class Player {
     );
     const dir = _toTarget.subVectors(targetPos, muzzle).normalize();
 
+    const boltColor =
+      this.activeGem === 'frost'
+        ? 0x3ee8ff
+        : this.activeGem === 'lightning'
+          ? 0xa882ff
+          : this.activeGem === 'vampiric'
+            ? 0xff3658
+            : 0x28f5ff;
     const mesh = new THREE.Mesh(
       new THREE.CylinderGeometry(0.036, 0.036, 0.95, 6),
-      new THREE.MeshBasicMaterial({ color: 0x28f5ff })
+      new THREE.MeshBasicMaterial({ color: boltColor })
     );
     mesh.rotation.x = Math.PI / 2;
     const grp = new THREE.Group();
@@ -1498,7 +1597,7 @@ export class Player {
     grp.lookAt(muzzle.clone().add(dir));
     this.scene.add(grp);
 
-    const buffDmgMul = (this.overchargeTimer > 0 ? 1.25 : 1.0) * (this.furyTimer > 0 ? 1.35 : 1.0);
+    const buffDmgMul = (this.overchargeTimer > 0 ? 1.25 : 1.0) * (this.furyTimer > 0 ? 1.35 : 1.0) * (this.warCryTimer > 0 ? 1.3 : 1.0);
     const baseDmg = 52 * this.dmgMult * buffDmgMul * (1 + (this.weaponTier - 1) * 0.2);
     const { dmg, isCrit } = this.rollDamage(baseDmg);
     this.bolts.push({
@@ -1522,7 +1621,7 @@ export class Player {
   }
 
   update(dt, input, cameraYaw, aimTargetPoint, world, enemies, callbacks, autoTarget = null, autoShotTarget = null, elapsed = 0, enemyManager = null) {
-    const events = { firedBolt: false, meleeHit: null, axeCaught: false, hitStop: 0 };
+    const events = { firedBolt: false, meleeHit: null, aerialSlam: null, axeCaught: false, hitStop: 0 };
     if (!this.isAlive()) {
       this.visual.rotation.x = THREE.MathUtils.lerp(this.visual.rotation.x, Math.PI * 0.46, dt * 8);
       this.companion?.update(dt, elapsed, this, world, enemies, callbacks);
@@ -1536,6 +1635,9 @@ export class Player {
     if (this.meleeResetTimer > 0) this.meleeResetTimer -= dt;
     if (this.heavyCooldown > 0) this.heavyCooldown = Math.max(0, this.heavyCooldown - dt);
     if (this.pounceCooldown > 0) this.pounceCooldown = Math.max(0, this.pounceCooldown - dt);
+    if (this.warCryCooldown > 0) this.warCryCooldown = Math.max(0, this.warCryCooldown - dt);
+    if (this.warCryTimer > 0) this.warCryTimer = Math.max(0, this.warCryTimer - dt);
+    if (this.warCryAnimTimer > 0) this.warCryAnimTimer = Math.max(0, this.warCryAnimTimer - dt);
     if (this.counterTimer > 0) this.counterTimer = Math.max(0, this.counterTimer - dt);
     if (this.overchargeTimer > 0) this.overchargeTimer = Math.max(0, this.overchargeTimer - dt);
     if (this.swiftnessTimer > 0) this.swiftnessTimer = Math.max(0, this.swiftnessTimer - dt);
@@ -1551,13 +1653,23 @@ export class Player {
       this.regenTick = 0;
     }
 
-    // Glowing Cyan-Gold Mythic Overcharge Blade Aura
-    const hasAura = this.overchargeTimer > 0;
+    // Glowing Weapon Aura from Mythic Overcharge or Socketed Elemental Gem
+    const gemCol =
+      this.activeGem === 'frost'
+        ? 0x3ee8ff
+        : this.activeGem === 'lightning'
+          ? 0xa882ff
+          : this.activeGem === 'vampiric'
+            ? 0xff3658
+            : 0xffd24a;
+    const hasAura = this.overchargeTimer > 0 || Boolean(this.activeGem);
     this.cleaverAura.visible = hasAura && this.activeSlot === 1;
     if (hasAura) {
+      this.cleaverAuraMat.color.setHex(this.overchargeTimer > 0 && !this.activeGem ? 0xffd24a : gemCol);
       this.cleaverAuraMat.opacity = 0.34 + Math.sin(elapsed * 14) * 0.14;
-      if (Math.random() < 0.35) {
-        this.vfx.spawnBurst(this.root.position.clone().add(new THREE.Vector3(0, 1.35, 0)), 1, 'gold', 2.8, 2);
+      if (Math.random() < 0.3) {
+        const sparkKind = this.activeGem === 'frost' ? 'frost' : this.activeGem === 'lightning' ? 'electric' : this.activeGem === 'vampiric' ? 'crimson' : 'gold';
+        this.vfx.spawnBurst(this.root.position.clone().add(new THREE.Vector3(0, 1.35, 0)), 1, sparkKind, 2.8, 2);
       }
     }
 
@@ -1612,7 +1724,19 @@ export class Player {
     this.isMoving = hasMove;
     this.isSprinting = Boolean(input.sprint) && hasMove && !this.crouching;
 
-    if (this.shadowDashTimer > 0) {
+    if (this.launchAirborne) {
+      this.root.position.addScaledVector(this.launchVel, dt);
+      if (hasMove) this.root.position.addScaledVector(_move, 5.2 * dt);
+      this.yaw += shortestAngleDiff(this.yaw, Math.atan2(-this.launchVel.x, -this.launchVel.z)) * Math.min(1, dt * 8);
+      if (Math.random() < 0.7) {
+        this.vfx.spawnBurst(this.root.position.clone().add(new THREE.Vector3(0, 0.9, 0)), 1, 'cyan', 4.5, 2);
+      }
+      if ((input.attack || input.heavy) && !this.aerialSlamArmed) {
+        this.aerialSlamArmed = true;
+        this.vy = Math.min(this.vy, -26);
+        this.audio.playSwing(3, true);
+      }
+    } else if (this.shadowDashTimer > 0) {
       this.shadowDashTimer -= dt;
       this.root.position.addScaledVector(this.shadowDashDir, this.shadowDashSpeed * dt);
     } else if (this.dodgeTimer > 0) {
@@ -1652,10 +1776,27 @@ export class Player {
       this.root.position.y = 0;
       this.vy = 0;
       this.isGrounded = true;
+      if (this.launchAirborne) {
+        this.launchAirborne = false;
+        const slamMul = this.dmgMult * (this.overchargeTimer > 0 ? 1.25 : 1.0) * (this.warCryTimer > 0 ? 1.3 : 1.0) * (1 + (this.weaponTier - 1) * 0.2);
+        const slamDmg = Math.round((this.aerialSlamArmed ? 135 : 92) * slamMul);
+        this.aerialSlamArmed = false;
+        this.vfx.spawnRing(this.root.position, { color: 0xffd24a, startScale: 0.6, endScale: 6.2, duration: 0.44 });
+        this.vfx.spawnRing(this.root.position, { color: 0x28f5ff, startScale: 0.4, endScale: 5.0, duration: 0.36 });
+        this.vfx.spawnBurst(this.root.position.clone().add(new THREE.Vector3(0, 0.6, 0)), 22, 'cyan', 8.5);
+        this.vfx.spawnCallout(this.root.position.clone().add(new THREE.Vector3(0, 2.2, 0)), 'AERIAL METEOR SLAM!', 'callout-parry', 1.05);
+        this.audio.playHeavySlam?.();
+        events.aerialSlam = { range: 6.2, dmg: slamDmg, pos: this.root.position.clone() };
+        events.hitStop = Math.max(events.hitStop, 0.04);
+      }
     }
 
     world.resolveObstacles(this.root.position, 0.55);
     this.root.rotation.y = this.yaw;
+
+    if (input.warCry && this.warCryCooldown <= 0) {
+      this.triggerWarCry();
+    }
 
     if (input.pounce && this.pounceCooldown <= 0) {
       this.triggerShadowPounce(autoTarget || autoShotTarget, cameraYaw, world);
@@ -1665,7 +1806,7 @@ export class Player {
       events.firedBolt = this._fireQuickBolt(cameraYaw, aimTargetPoint, autoShotTarget || autoTarget);
     }
 
-    const atkSpeedMul = this.overchargeTimer > 0 ? 1.5 : 1.0;
+    const atkSpeedMul = (this.overchargeTimer > 0 ? 1.5 : 1.0) * (this.warCryTimer > 0 ? 1.4 : 1.0);
 
     if (input.heavy && this.heavyCooldown <= 0 && this.dodgeTimer <= 0) {
       this.heavyCooldown = this.heavyMaxCooldown / atkSpeedMul;
@@ -1707,11 +1848,19 @@ export class Player {
       }
     }
 
-    if (this.meleeTimer > 0) {
+    if (this.warCryAnimTimer > 0 && this.meleeTimer <= 0) {
+      const wp = Math.sin((this.warCryAnimTimer / 0.72) * Math.PI);
+      torsoX = 0.22 * wp;
+      headLookX = 0.35 * wp;
+      rArmX = 2.65 * wp;
+      rForeX = 0.14;
+      rArmZ = -0.35;
+      lArmX = 1.15 * wp;
+    } else if (this.meleeTimer > 0) {
       this.meleeTimer -= dt;
       if (!this.meleeHitFired && this.meleeTimer <= this.meleeDuration * 0.62) {
         this.meleeHitFired = true;
-        const buffDmgMul = (this.overchargeTimer > 0 ? 1.25 : 1.0) * (this.furyTimer > 0 ? 1.35 : 1.0);
+        const buffDmgMul = (this.overchargeTimer > 0 ? 1.25 : 1.0) * (this.furyTimer > 0 ? 1.35 : 1.0) * (this.warCryTimer > 0 ? 1.3 : 1.0);
         const tierMul = this.dmgMult * buffDmgMul * (1 + (this.weaponTier - 1) * 0.2);
         const fwdX = -Math.sin(this.yaw);
         const fwdZ = -Math.cos(this.yaw);
@@ -1822,6 +1971,23 @@ export class Player {
       }
 
       if (!hit) {
+        // Prioritize shattering Void King Phase 2 Shield Crystals with Bolts!
+        for (const e of enemies) {
+          if (!e.isAlive() || !e.isVoidKing || !e.shieldCrystals?.length) continue;
+          for (const cr of e.shieldCrystals) {
+            if (!cr.alive) continue;
+            if (cr.pos.distanceTo(b.pos) < 1.25) {
+              const broke = e.hitShieldCrystal(cr, b.dmg, this.audio);
+              hit = true;
+              if (broke) this.vfx.spawnBurst(b.pos, 18, 'amethyst', 8.5);
+              break;
+            }
+          }
+          if (hit) break;
+        }
+      }
+
+      if (!hit) {
         for (const e of enemies) {
           if (!e.isAlive()) continue;
           const dx = e.position.x - b.pos.x;
@@ -1860,13 +2026,26 @@ export class Player {
       }
 
       for (const e of enemies) {
+        if (e.isAlive() && e.isVoidKing && e.shieldCrystals?.length) {
+          let hitCrystal = false;
+          for (const cr of e.shieldCrystals) {
+            if (cr.alive && cr.pos.distanceTo(this.axePos) < 1.35) {
+              e.hitShieldCrystal(cr, 95, this.audio);
+              this.axeState = 'returning';
+              this.recallLine.visible = true;
+              hitCrystal = true;
+              break;
+            }
+          }
+          if (hitCrystal) return false;
+        }
         if (!e.isAlive() || this.axeHitSet.has(e)) continue;
         const dx = e.position.x - this.axePos.x;
         const dz = e.position.z - this.axePos.z;
         const hitR = e.isBoss ? 1.8 : 1.05;
         if (dx * dx + dz * dz < hitR * hitR && Math.abs(this.axePos.y - (e.position.y + 1.3)) < 1.8) {
           this.axeHitSet.add(e);
-          const buffDmgMul = (this.overchargeTimer > 0 ? 1.25 : 1.0) * (this.furyTimer > 0 ? 1.35 : 1.0);
+          const buffDmgMul = (this.overchargeTimer > 0 ? 1.25 : 1.0) * (this.furyTimer > 0 ? 1.35 : 1.0) * (this.warCryTimer > 0 ? 1.3 : 1.0);
           const dmg = Math.round(100 * this.dmgMult * buffDmgMul * (1 + (this.weaponTier - 1) * 0.2));
           callbacks?.onAxeHitEnemy?.(e, dmg, this.axePos);
           this.axeState = 'embedded';
@@ -1971,7 +2150,15 @@ export class Player {
       headLookY = THREE.MathUtils.clamp(shortestAngleDiff(this.yaw, tYaw), -0.58, 0.58);
     }
 
-    if (this.meleeTimer > 0) {
+    if (this.warCryAnimTimer > 0 && this.meleeTimer <= 0) {
+      const wp = Math.sin((this.warCryAnimTimer / 0.72) * Math.PI);
+      torsoX = 0.22 * wp;
+      headLookX = 0.35 * wp;
+      rArmX = 2.65 * wp;
+      rForeX = 0.14;
+      rArmZ = -0.35;
+      lArmX = 1.15 * wp;
+    } else if (this.meleeTimer > 0) {
       const p = 1 - this.meleeTimer / this.meleeDuration;
       if (this.meleeKind === 'heavy' || this.meleeKind === 'counter') {
         visRotY = p * Math.PI * 2;
