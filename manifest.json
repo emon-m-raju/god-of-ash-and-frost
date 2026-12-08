@@ -1,0 +1,26 @@
+{
+  "name": "The Last Guardian — God of Ash & Frost",
+  "short_name": "Last Guardian",
+  "description": "Sunlit 3D battleground action game with photorealistic warriors, Shadow Panther companion, elemental weapon gems, and epic boss duels.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "fullscreen",
+  "display_override": ["fullscreen", "standalone"],
+  "orientation": "landscape",
+  "background_color": "#0b1320",
+  "theme_color": "#0b1320",
+  "icons": [
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%2328f5ff'/%3E%3Cstop offset='100%25' stop-color='%23ffd24a'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='192' height='192' rx='36' fill='%230b1320'/%3E%3Ccircle cx='96' cy='96' r='74' fill='none' stroke='url(%23g)' stroke-width='8'/%3E%3Cpath d='M118 36L64 114l26 8-14 34 52-76-26-8z' fill='url(%23g)'/%3E%3C/svg%3E",
+      "sizes": "192x192",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%2328f5ff'/%3E%3Cstop offset='100%25' stop-color='%23ffd24a'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='512' height='512' rx='96' fill='%230b1320'/%3E%3Ccircle cx='256' cy='256' r='198' fill='none' stroke='url(%23g)' stroke-width='20'/%3E%3Cpath d='M316 96L172 304l68 20-36 92 138-204-68-20z' fill='url(%23g)'/%3E%3C/svg%3E",
+      "sizes": "512x512",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

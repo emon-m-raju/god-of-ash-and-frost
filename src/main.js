@@ -15,6 +15,7 @@ const dom = {
   upgradeBtn: $('btn-upgrade'),
   upgradeBadge: $('upgrade-badge'),
   gfxBtn: $('btn-gfx'),
+  fullscreenBtn: $('btn-fullscreen'),
   settingsBtn: $('btn-settings'),
 
   crosshair: $('crosshair'),
@@ -124,14 +125,101 @@ window.addEventListener('resize', syncViewportAndControls);
 window.addEventListener('orientationchange', syncViewportAndControls);
 window.visualViewport?.addEventListener('resize', syncViewportAndControls);
 
+const isTouchMobileDevice = () =>
+  /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+  Boolean(window.matchMedia?.('(pointer: coarse)')?.matches) ||
+  navigator.maxTouchPoints > 0;
+
+const getFullscreenElement = () =>
+  document.fullscreenElement ||
+  document.webkitFullscreenElement ||
+  document.mozFullScreenElement ||
+  document.msFullscreenElement ||
+  null;
+
+export async function enterFullscreenAndLandscape() {
+  const el = document.documentElement;
+  const reqFs =
+    el.requestFullscreen ||
+    el.webkitRequestFullscreen ||
+    el.mozRequestFullScreen ||
+    el.msRequestFullscreen;
+
+  try {
+    if (reqFs && !getFullscreenElement()) {
+      await reqFs.call(el, { navigationUI: 'hide' });
+    }
+  } catch {
+    try {
+      if (reqFs && !getFullscreenElement()) {
+        await reqFs.call(el);
+      }
+    } catch {
+      // Browsers such as non-PWA iOS Safari may block element fullscreen
+    }
+  }
+
+  try {
+    await screen.orientation?.lock?.('landscape');
+  } catch {
+    // Desktop browsers & iOS Safari ignore/reject orientation.lock gracefully
+  }
+
+  syncViewportAndControls();
+}
+
+async function toggleFullscreen() {
+  if (getFullscreenElement()) {
+    const exitFs =
+      document.exitFullscreen ||
+      document.webkitExitFullscreen ||
+      document.mozCancelFullScreen ||
+      document.msExitFullscreen;
+    try {
+      await exitFs?.call(document);
+    } catch {
+      // Ignore exit errors
+    }
+    try {
+      screen.orientation?.unlock?.();
+    } catch {
+      // Ignore unlock errors
+    }
+    syncViewportAndControls();
+  } else {
+    await enterFullscreenAndLandscape();
+  }
+}
+
+const syncFullscreenButtonUI = () => {
+  const isFs = Boolean(getFullscreenElement());
+  if (dom.fullscreenBtn) {
+    dom.fullscreenBtn.textContent = isFs ? '❐' : '⛶';
+    dom.fullscreenBtn.classList.toggle('active', isFs);
+    dom.fullscreenBtn.title = isFs ? 'Exit Fullscreen' : 'Enter Fullscreen';
+  }
+  syncViewportAndControls();
+};
+document.addEventListener('fullscreenchange', syncFullscreenButtonUI);
+document.addEventListener('webkitfullscreenchange', syncFullscreenButtonUI);
+
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  });
+}
+
 const stopDown = (el) => {
   el?.addEventListener('pointerdown', (e) => e.stopPropagation());
 };
 
-// Start Match
+// Start Match (+ auto fullscreen & landscape lock on mobile/touch gestures)
 stopDown($('btn-start-match'));
 $('btn-start-match')?.addEventListener('click', (e) => {
   e.stopPropagation();
+  if (isTouchMobileDevice()) {
+    enterFullscreenAndLandscape();
+  }
   game.startMatch();
 });
 
@@ -144,6 +232,9 @@ modeButtons.forEach((btn) => {
     const id = btn.getAttribute('data-mode');
     game.setMode(id);
     modeButtons.forEach((b) => b.classList.toggle('active', b.getAttribute('data-mode') === id));
+    if (isTouchMobileDevice()) {
+      enterFullscreenAndLandscape();
+    }
   });
 });
 
@@ -174,6 +265,11 @@ stopDown(dom.gfxBtn);
 dom.gfxBtn?.addEventListener('click', (e) => {
   e.stopPropagation();
   game.setGraphicsFast(!game.fastMode);
+});
+stopDown(dom.fullscreenBtn);
+dom.fullscreenBtn?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  toggleFullscreen();
 });
 stopDown(dom.settingsBtn);
 dom.settingsBtn?.addEventListener('click', (e) => {
@@ -218,7 +314,19 @@ stopDown($('btn-retry'));
 stopDown($('btn-ending-next'));
 stopDown($('btn-end-replay'));
 stopDown($('btn-next-rank'));
-$('btn-retry')?.addEventListener('click', (e) => { e.stopPropagation(); game.startMatch(); });
+$('btn-retry')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (isTouchMobileDevice()) enterFullscreenAndLandscape();
+  game.startMatch();
+});
 $('btn-ending-next')?.addEventListener('click', (e) => { e.stopPropagation(); game.skipEndingScene(); });
-$('btn-end-replay')?.addEventListener('click', (e) => { e.stopPropagation(); game.startMatch(); });
-$('btn-next-rank')?.addEventListener('click', (e) => { e.stopPropagation(); game.startNextRankMatch(); });
+$('btn-end-replay')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (isTouchMobileDevice()) enterFullscreenAndLandscape();
+  game.startMatch();
+});
+$('btn-next-rank')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (isTouchMobileDevice()) enterFullscreenAndLandscape();
+  game.startNextRankMatch();
+});

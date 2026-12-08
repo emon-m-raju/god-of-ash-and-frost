@@ -3,7 +3,15 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>GOD OF ASH & FROST · Battleground Royale</title>
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Last Guardian" />
+  <meta name="theme-color" content="#0b1320" />
+  <title>GOD OF ASH &amp; FROST · Battleground Royale</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Crect width='192' height='192' rx='36' fill='%230b1320'/%3E%3Ccircle cx='96' cy='96' r='74' fill='none' stroke='%2328f5ff' stroke-width='10'/%3E%3Cpath d='M118 36L64 114l26 8-14 34 52-76-26-8z' fill='%23ffd24a'/%3E%3C/svg%3E" />
+  <link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Crect width='192' height='192' rx='36' fill='%230b1320'/%3E%3Ccircle cx='96' cy='96' r='74' fill='none' stroke='%2328f5ff' stroke-width='10'/%3E%3Cpath d='M118 36L64 114l26 8-14 34 52-76-26-8z' fill='%23ffd24a'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="styles.css" />
   <script type="importmap">
     {
@@ -50,12 +58,13 @@
         <div id="kill-feed" class="kill-feed"></div>
       </div>
 
-      <!-- Top-Right: Upgrade Armory, GFX & Settings -->
+      <!-- Top-Right: Upgrade Armory, GFX, Fullscreen & Settings -->
       <div class="hud-top-right">
         <button id="btn-upgrade" class="top-chip upgrade-chip" type="button">
           ⚡ UPGRADE <span id="upgrade-badge" class="upgrade-badge hidden">!</span>
         </button>
         <button id="btn-gfx" class="top-chip" type="button">GFX: HIGH</button>
+        <button id="btn-fullscreen" class="top-chip fullscreen-chip" type="button" title="Toggle Fullscreen">⛶</button>
         <button id="btn-settings" class="top-chip" type="button">⚙</button>
       </div>
 

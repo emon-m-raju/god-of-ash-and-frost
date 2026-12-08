@@ -398,6 +398,21 @@ body.camera-dragging #game-canvas {
   color: #7ef9ff;
 }
 
+.fullscreen-chip {
+  min-width: 32px;
+  font-size: 14px;
+  background: rgba(12, 18, 28, 0.56);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.fullscreen-chip.active {
+  border-color: #28f5ff;
+  color: #28f5ff;
+  box-shadow: 0 0 10px rgba(40, 245, 255, 0.35);
+}
+
 .upgrade-badge {
   display: inline-flex;
   align-items: center;
