@@ -46,6 +46,7 @@ export class Controls {
       heavy: false,
       pounce: false,
       warCry: false,
+      ultimate: false,
       quickShotTap: false,
       dodge: false,
       execute: false,
@@ -69,7 +70,7 @@ export class Controls {
   _bindKeyboard() {
     window.addEventListener('keydown', (e) => {
       const noRepeat = [
-        'Space', 'KeyJ', 'KeyF', 'KeyV', 'KeyR', 'KeyG', 'KeyH',
+        'Space', 'KeyJ', 'KeyF', 'KeyV', 'KeyR', 'KeyG', 'KeyT', 'KeyH',
         'Digit1', 'Digit2', 'Digit3', 'Digit4', 'KeyZ', 'KeyX', 'KeyC',
         'Tab', 'KeyU', 'KeyB', 'Escape'
       ];
@@ -86,12 +87,15 @@ export class Controls {
       } else if (e.code === 'KeyV') {
         e.preventDefault();
         this.actions.warCry = true;
+      } else if (e.code === 'KeyG') {
+        e.preventDefault();
+        this.actions.ultimate = true;
       } else if (e.code === 'KeyR' || e.code === 'Digit2') {
         this.actions.quickShotTap = true;
       } else if (e.code === 'Space' || e.code === 'AltLeft' || e.code === 'AltRight') {
         e.preventDefault();
         this.actions.dodge = true;
-      } else if (e.code === 'KeyG' || e.code === 'Digit4') {
+      } else if (e.code === 'Digit4' || e.code === 'KeyT') {
         this.actions.execute = true;
       } else if (e.code === 'KeyH' || e.code === 'Digit3') {
         this.actions.medkit = true;
@@ -378,6 +382,7 @@ export class Controls {
     this._bindTapButton(this.ui.btnHeavy, () => { this.actions.heavy = true; });
     this._bindTapButton(this.ui.btnPounce, () => { this.actions.pounce = true; });
     this._bindTapButton(this.ui.btnWarCry, () => { this.actions.warCry = true; });
+    this._bindTapButton(this.ui.btnUltimate, () => { this.actions.ultimate = true; });
     this._bindTapButton(this.ui.btnDodge, () => { this.actions.dodge = true; });
     this._bindTapButton(this.ui.btnExecute, () => { this.actions.execute = true; });
     this._bindTapButton(this.ui.btnMedkit, () => { this.actions.medkit = true; });
@@ -424,6 +429,7 @@ export class Controls {
       heavy: this.actions.heavy,
       pounce: this.actions.pounce,
       warCry: this.actions.warCry,
+      ultimate: this.actions.ultimate,
       quickShot: this.quickShotHeld || this.actions.quickShotTap || this.keys.has('KeyR') || this.keys.has('Digit2'),
       dodge: this.actions.dodge,
       execute: this.actions.execute,
@@ -442,6 +448,7 @@ export class Controls {
     this.actions.heavy = false;
     this.actions.pounce = false;
     this.actions.warCry = false;
+    this.actions.ultimate = false;
     this.actions.quickShotTap = false;
     this.actions.dodge = false;
     this.actions.execute = false;
@@ -451,6 +458,24 @@ export class Controls {
     this.actions.pause = false;
 
     return out;
+  }
+
+  refreshLayout() {
+    this.joyTouchId = null;
+    this.cameraTouchId = null;
+    this.joyX = 0;
+    this.joyY = 0;
+    this.autoSprint = false;
+    if (this.ui.joystickKnob) {
+      this.ui.joystickKnob.style.transform = 'translate3d(0px, 0px, 0)';
+    }
+    this.ui.sprintLockTag?.classList.remove('active');
+    const zone = this.ui.joystickZone;
+    if (zone) {
+      const rect = zone.getBoundingClientRect();
+      this.joyOriginX = rect.left + rect.width / 2;
+      this.joyOriginY = rect.top + rect.height / 2;
+    }
   }
 
   clearAimToggle() {

@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { getPantherFurMaps, getEyeTexture } from './textures.js';
 
+const _cmpTmp = new THREE.Vector3();
+
 function shortestAngleDiff(current, target) {
   let diff = (target - current) % (Math.PI * 2);
   if (diff > Math.PI) diff -= Math.PI * 2;
@@ -406,10 +408,17 @@ export class ShadowPantherCompanion {
         this.vfx.spawnBurst(this.root.position.clone().add(new THREE.Vector3(0, 0.85, 0)), 12, 'cyan', 7.5);
         this.audio.playBladeClang?.();
 
-        const baseClawDmg = (isFinalClaw ? 72 : 46) * (player.dmgMult || 1) * (player.pounceDmgMult || 1) * (1 + ((player.weaponTier || 1) - 1) * 0.2);
+        const baseClawDmg = (isFinalClaw ? 86 : 56) * (player.dmgMult || 1) * (player.pounceDmgMult || 1) * (1 + ((player.weaponTier || 1) - 1) * 0.2);
         world?.damageBarrelInArea?.(this.root.position, 4.3, this.vfx, enemies, this.audio, callbacks?.onBarrelEnemyHit);
         for (const e of enemies) {
           if (!e.isAlive()) continue;
+          if (e.isVoidKing && e.shieldCrystals?.length) {
+            for (const cr of e.shieldCrystals) {
+              if (cr.alive && Math.hypot(cr.pos.x - this.root.position.x, cr.pos.z - this.root.position.z) <= 5.5) {
+                e.hitShieldCrystal(cr, baseClawDmg, this.audio);
+              }
+            }
+          }
           const d = Math.hypot(e.position.x - this.root.position.x, e.position.z - this.root.position.z);
           if (d <= 4.3 + (e.radius || 0.6)) {
             const { dmg, isCrit } = player.rollDamage(baseClawDmg);
@@ -440,16 +449,24 @@ export class ShadowPantherCompanion {
 
       if (dist <= 1.75 || t >= 1) {
         this.visual.position.y = 0;
-        if (this.target && this.target.isAlive() && dist <= 3.2) {
+        if (this.target && this.target.isAlive() && dist <= 3.8) {
           this.vfx.spawnSlashArc(this.root.position, this.yaw, 0.18, 0x28f5ff, 1.35, false);
-          this.vfx.spawnBurst(this.target.position.clone().add(new THREE.Vector3(0, 1.0, 0)), 10, 'cyan', 6.5);
+          this.vfx.spawnBurst(_cmpTmp.set(this.target.position.x, 1.0, this.target.position.z), 10, 'cyan', 6.5);
           this.audio.playSwing?.(2, false);
-          const baseDmg = 30 * (player.dmgMult || 1) * (1 + ((player.weaponTier || 1) - 1) * 0.15);
+          if (this.target.isVoidKing && this.target.shieldCrystals?.length) {
+            for (const cr of this.target.shieldCrystals) {
+              if (cr.alive) {
+                this.target.hitShieldCrystal(cr, 42, this.audio);
+                break;
+              }
+            }
+          }
+          const baseDmg = 45 * (player.dmgMult || 1) * (1 + ((player.weaponTier || 1) - 1) * 0.15);
           const { dmg, isCrit } = player.rollDamage(baseDmg);
           callbacks?.onPantherAllyHit?.(this.target, dmg, isCrit);
         }
         this.state = 'follow';
-        this.autoCooldown = 3.2;
+        this.autoCooldown = this.target?.isBoss ? 2.1 : 2.8;
       }
     } else {
       // Autonomous follow + engage nearby threats
@@ -470,15 +487,17 @@ export class ShadowPantherCompanion {
         this.yaw += shortestAngleDiff(this.yaw, player.yaw || 0) * Math.min(1, dt * 10);
       }
 
-      // Autonomous pounce trigger when enemy is near Hero
+      // Autonomous pounce trigger when enemy is near Hero (prioritizes Void King & bosses at extended range!)
       if (this.autoCooldown <= 0) {
         let bestEnemy = null;
-        let bestD = 14.5;
+        let bestScore = Infinity;
         for (const e of enemies) {
           if (!e.isAlive()) continue;
           const d = Math.hypot(e.position.x - player.position.x, e.position.z - player.position.z);
-          if (d < bestD) {
-            bestD = d;
+          const maxRange = e.isBoss ? 22.0 : 15.0;
+          const score = e.isBoss ? d * 0.65 : d;
+          if (d < maxRange && score < bestScore) {
+            bestScore = score;
             bestEnemy = e;
           }
         }
@@ -487,8 +506,8 @@ export class ShadowPantherCompanion {
           this.targetPos.copy(bestEnemy.position);
           this.state = 'auto_leap';
           this.stateTimer = 0;
-          this.stateDuration = 0.36;
-          this.vfx.spawnBurst(this.root.position.clone().add(new THREE.Vector3(0, 0.6, 0)), 6, 'cyan', 4.0);
+          this.stateDuration = 0.34;
+          this.vfx.spawnBurst(_cmpTmp.set(this.root.position.x, 0.6, this.root.position.z), 6, 'cyan', 4.0);
         }
       }
     }

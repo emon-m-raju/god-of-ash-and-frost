@@ -63,6 +63,12 @@ const LOOT_DEFS = {
     ringColor: 0xff5a7a,
     calloutClass: 'callout-crit',
     gemKind: 'vampiric'
+  },
+  heal_orb: {
+    label: '+60 HP HEALTH ORB!',
+    color: 0x3ef58a,
+    ringColor: 0x4bff9c,
+    calloutClass: 'callout-heal'
   }
 };
 
@@ -217,6 +223,18 @@ export class LootManager {
     });
   }
 
+  spawnHealOrbs(centerPos, count = 3) {
+    for (let i = 0; i < count; i++) {
+      const ang = (i / Math.max(1, count)) * Math.PI * 2 + 0.4;
+      const orbPos = new THREE.Vector3(
+        centerPos.x + Math.cos(ang) * 4.4,
+        0,
+        centerPos.z + Math.sin(ang) * 4.4
+      );
+      this.spawnCrate(orbPos, 'heal_orb');
+    }
+  }
+
   spawnCrate(pos, type = 'medkit') {
     const def = LOOT_DEFS[type] || LOOT_DEFS.medkit;
     const root = new THREE.Group();
@@ -260,9 +278,21 @@ export class LootManager {
     box.castShadow = true;
     crateGroup.add(box);
 
-    // Accent trim, glowing weapon gem crystal, or white cross on top
+    // Accent trim, glowing weapon gem crystal, emerald heal orb, or white cross
     const topMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
-    if (def.gemKind) {
+    if (type === 'heal_orb') {
+      crateGroup.clear();
+      const orb = new THREE.Mesh(
+        new THREE.SphereGeometry(0.32, 12, 10),
+        new THREE.MeshBasicMaterial({ color: 0x3ef58a })
+      );
+      const halo = new THREE.Mesh(
+        new THREE.TorusGeometry(0.45, 0.035, 6, 16),
+        new THREE.MeshBasicMaterial({ color: 0xffffff })
+      );
+      halo.rotation.x = Math.PI / 2;
+      crateGroup.add(orb, halo);
+    } else if (def.gemKind) {
       const gemMesh = new THREE.Mesh(
         new THREE.OctahedronGeometry(0.28, 0),
         new THREE.MeshBasicMaterial({ color: def.color })
@@ -417,6 +447,12 @@ export class LootManager {
       this.vfx.spawnCallout(pos.clone().add(new THREE.Vector3(0, 0.5, 0)), 'MYTHIC OVERCHARGE +60 SHARDS!', 'callout-gold', 1.35);
       onLootToast?.('MYTHIC OVERCHARGE (20s) + FULL ARMOR!');
       return true;
+    } else if (item.type === 'heal_orb') {
+      if (!player.isAlive() || player.hp >= player.maxHp) return false;
+      player.hp = Math.min(player.maxHp, player.hp + 60);
+      audio?.playHealOrb?.();
+      this.vfx.spawnRing(item.pos, { color: 0x3ef58a, startScale: 0.4, endScale: 2.8, duration: 0.35 });
+      this.vfx.spawnBurst(pos, 14, 'frost', 6.5);
     } else if (item.type === 'medkit') {
       player.addMedkit(1);
       audio?.playHealOrb?.();

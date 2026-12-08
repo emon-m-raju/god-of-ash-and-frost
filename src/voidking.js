@@ -11,6 +11,9 @@ import {
   getEyeTexture
 } from './textures.js';
 
+const _vkTmpA = new THREE.Vector3();
+const _vkTmpB = new THREE.Vector3();
+
 function shortestAngleDiff(current, target) {
   let diff = (target - current) % (Math.PI * 2);
   if (diff > Math.PI) diff -= Math.PI * 2;
@@ -92,13 +95,13 @@ export class VoidKingBoss {
     this.isBoss = true;
     this.isVoidKing = true;
     this.isBrute = false;
-    this.dmgMult = (diff.dmg || 1) * 0.65 * (1 + ngPlusLevel * 0.25);
+    this.dmgMult = (diff.dmg || 1) * 0.36 * (1 + ngPlusLevel * 0.25);
 
     this.phase = 1;
     this.name = 'THE VOID KING · PHASE I';
-    this.maxHp = Math.round(920 * (diff.hp || 1) * (1 + ngPlusLevel * 0.35));
+    this.maxHp = Math.round(550 * (diff.hp || 1) * (1 + ngPlusLevel * 0.3));
     this.hp = this.maxHp;
-    this.maxStun = 150;
+    this.maxStun = 120;
     this.stun = 0;
 
     this.moveSpeed = 3.8;
@@ -654,45 +657,50 @@ export class VoidKingBoss {
 
     const isCrit = this.state === 'stunned';
     const shielded = this.getActiveCrystalCount() > 0;
-    const shieldMul = shielded ? 0.32 : 1.0;
+    const shieldMul = shielded ? 0.42 : 1.0;
     const finalDmg = Math.max(4, Math.round(damage * (isCrit ? 2.0 : 1.0) * shieldMul));
     this.hp = Math.max(0, this.hp - finalDmg);
     this.hitFlashTimer = 0.14;
-    if (this.state !== 'stunned' && !shielded) {
-      this.stun = Math.min(this.maxStun, this.stun + stagger);
+    if (this.state !== 'stunned') {
+      this.stun = Math.min(this.maxStun, this.stun + stagger * (shielded ? 0.55 : 1.0));
     }
 
-    const kx = this.root.position.x - attackerPos.x;
-    const kz = this.root.position.z - attackerPos.z;
-    const kLen = Math.hypot(kx, kz) || 1;
-    this.root.position.x += (kx / kLen) * knockback * 0.1;
-    this.root.position.z += (kz / kLen) * knockback * 0.1;
+    if (attackerPos) {
+      const kx = this.root.position.x - attackerPos.x;
+      const kz = this.root.position.z - attackerPos.z;
+      const kLen = Math.hypot(kx, kz) || 1;
+      this.root.position.x += (kx / kLen) * knockback * 0.1;
+      this.root.position.z += (kz / kLen) * knockback * 0.1;
+    }
 
     audio?.playHit?.(isHeavy || isCrit);
-    this.vfx.spawnBurst(this.root.position.clone().add(new THREE.Vector3(0, 2.0, 0)), isHeavy ? 14 : 8, 'amethyst', 7);
+    this.vfx.spawnBurst(_vkTmpA.set(this.root.position.x, 2.0, this.root.position.z), isHeavy ? 14 : 8, 'amethyst', 7);
     this.vfx.spawnCallout(
-      this.root.position.clone().add(new THREE.Vector3(0, 3.4, 0)),
-      shielded ? `SHIELDED (${finalDmg}) · SHOOT CRYSTALS!` : isCrit ? `CRIT! ${finalDmg}` : `${finalDmg}`,
+      _vkTmpB.set(this.root.position.x, 3.4, this.root.position.z),
+      shielded ? `SHIELDED (${finalDmg}) · BREAK CRYSTALS!` : isCrit ? `CRIT! ${finalDmg}` : `${finalDmg}`,
       shielded ? 'callout-frost' : isCrit ? 'callout-crit' : isHeavy ? 'callout-heavy' : 'callout-dmg'
     );
 
     // Phase Transitions!
+    let phaseTransitioned = 0;
     const pct = this.hp / this.maxHp;
     if (this.phase === 1 && pct <= 0.66 && this.hp > 0) {
       this.phase = 2;
+      phaseTransitioned = 2;
       this.name = 'THE VOID KING · CORRUPTED REFLECTION';
       this.moveSpeed = 4.3;
       this.spawnShieldCrystals();
       this.vfx.spawnRing(this.root.position, { color: 0xc84dff, startScale: 0.8, endScale: 7.5, duration: 0.6 });
-      this.vfx.spawnCallout(this.root.position.clone().add(new THREE.Vector3(0, 4.0, 0)), 'PHASE II · VOID SHIELD CRYSTALS!', 'callout-unblockable', 1.6);
+      this.vfx.spawnCallout(_vkTmpB.set(this.root.position.x, 4.0, this.root.position.z), 'PHASE II · BREAK CRYSTALS · +HP ORBS!', 'callout-unblockable', 1.6);
       audio?.playBossRedWarning?.();
     } else if (this.phase === 2 && pct <= 0.33 && this.hp > 0) {
       this.phase = 3;
+      phaseTransitioned = 3;
       this._clearShieldCrystals();
       this.name = 'THE VOID KING · CATACLYSM UNBOUND';
-      this.moveSpeed = 4.8;
+      this.moveSpeed = 4.7;
       this.vfx.spawnRing(this.root.position, { color: 0xff2846, startScale: 0.8, endScale: 8.5, duration: 0.7 });
-      this.vfx.spawnCallout(this.root.position.clone().add(new THREE.Vector3(0, 4.0, 0)), 'PHASE III: CATACLYSM UNBOUND!', 'callout-unblockable', 1.6);
+      this.vfx.spawnCallout(_vkTmpB.set(this.root.position.x, 4.0, this.root.position.z), 'PHASE III · CATACLYSM · +HP ORBS!', 'callout-unblockable', 1.6);
       audio?.playBossRedWarning?.();
     }
 
@@ -703,20 +711,20 @@ export class VoidKingBoss {
       this._clearMeteors();
       this._clearShieldCrystals();
       audio?.playBossVictory?.();
-      this.vfx.spawnBurst(this.root.position.clone().add(new THREE.Vector3(0, 2.0, 0)), 36, 'amethyst', 10);
-      return { outcome: 'killed', damageApplied: finalDmg };
+      this.vfx.spawnBurst(_vkTmpA.set(this.root.position.x, 2.0, this.root.position.z), 36, 'amethyst', 10);
+      return { outcome: 'killed', damageApplied: finalDmg, isHeadshot: isCrit, phaseTransitioned };
     }
 
     if (this.state !== 'stunned' && this.stun >= this.maxStun) {
       this.state = 'stunned';
       this.stateTimer = 0;
-      this.stateDuration = 3.6;
+      this.stateDuration = 3.5;
       this.telegraphMat.opacity = 0;
       audio?.playBossStagger?.();
-      this.vfx.spawnCallout(this.root.position.clone().add(new THREE.Vector3(0, 3.8, 0)), 'STUNNED · 2x CRIT!', 'callout-crit', 1.15);
+      this.vfx.spawnCallout(_vkTmpB.set(this.root.position.x, 3.8, this.root.position.z), 'STUNNED · 2x CRIT!', 'callout-crit', 1.15);
     }
 
-    return { outcome: 'hit', damageApplied: finalDmg };
+    return { outcome: 'hit', damageApplied: finalDmg, isHeadshot: isCrit, phaseTransitioned };
   }
 
   applyParryStun(audio) {
@@ -817,7 +825,7 @@ export class VoidKingBoss {
         mesh: grp,
         halo,
         pos: grp.position,
-        hp: 45,
+        hp: 60,
         angle: i * Math.PI,
         alive: true
       });
@@ -847,24 +855,31 @@ export class VoidKingBoss {
 
   hitShieldCrystal(crystal, rawDmg, audio) {
     if (!crystal || !crystal.alive) return false;
-    crystal.hp -= rawDmg;
-    this.vfx.spawnBurst(crystal.pos.clone(), 10, 'cyan', 6.5);
+    // Breaks cleanly in 2-3 hits from Crossbow Bolts, Axe Throws, or Cleaver Slashes
+    const dealt = Math.min(34, Math.max(24, rawDmg));
+    crystal.hp -= dealt;
+    this.vfx.spawnBurst(crystal.pos, 10, 'cyan', 6.5);
     audio?.playBladeClang?.();
     if (crystal.hp <= 0) {
       crystal.alive = false;
       this.scene.remove(crystal.mesh);
-      this.vfx.spawnRing(crystal.pos, { color: 0x38efff, startScale: 0.4, endScale: 3.2, duration: 0.35 });
-      this.vfx.spawnCallout(crystal.pos.clone().add(new THREE.Vector3(0, 0.5, 0)), 'SHIELD CRYSTAL SHATTERED!', 'callout-frost', 1.0);
+      this.vfx.spawnRing(crystal.pos, { color: 0x38efff, startScale: 0.4, endScale: 3.4, duration: 0.35 });
+      this.vfx.spawnCallout(_vkTmpB.set(crystal.pos.x, crystal.pos.y + 0.5, crystal.pos.z), 'SHIELD CRYSTAL SHATTERED!', 'callout-frost', 1.0);
       audio?.playGuardBreak?.();
       if (this.getActiveCrystalCount() === 0) {
         if (this.shieldBubble) this.shieldBubble.visible = false;
-        this.stun = Math.min(this.maxStun, this.stun + 50);
+        this.state = 'stunned';
+        this.stateTimer = 0;
+        this.stateDuration = 3.5;
+        this.stun = 0;
+        this.telegraphMat.opacity = 0;
         audio?.playBossInterrupt?.();
-        this.vfx.spawnCallout(this.root.position.clone().add(new THREE.Vector3(0, 3.8, 0)), 'VOID SHIELD BROKEN!', 'callout-parry', 1.25);
+        audio?.playBossStagger?.();
+        this.vfx.spawnCallout(_vkTmpB.set(this.root.position.x, 3.8, this.root.position.z), 'SHIELD BROKEN · STAGGERED 3.5s (2x CRIT)!', 'callout-parry', 1.45);
       }
       return true;
     }
-    this.vfx.spawnCallout(crystal.pos.clone().add(new THREE.Vector3(0, 0.4, 0)), `CRYSTAL -${Math.round(rawDmg)}`, 'callout-frost', 0.65);
+    this.vfx.spawnCallout(_vkTmpB.set(crystal.pos.x, crystal.pos.y + 0.4, crystal.pos.z), `CRYSTAL -${Math.round(dealt)}`, 'callout-frost', 0.65);
     return false;
   }
 

@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 
 export const ISLAND_RADIUS = 68;
+const _tmpP = new THREE.Vector3();
+const _tmpC = new THREE.Vector3();
 
 /**
  * Bright Golden-Daylight Free Fire / PUBG-inspired Battleground Island:
@@ -77,14 +79,16 @@ export class BattlegroundWorld {
     );
     this.root.add(sky);
 
-    // 2. Crisp Golden Daylight Lighting (Zero pitch-black shadows!)
-    this.hemiLight = new THREE.HemisphereLight(0xd9f0ff, 0x6f8f54, 1.35);
+    // 2. Crisp Golden Daylight Lighting (Strictly 1 HemisphereLight + 1 DirectionalLight Sun for 60 FPS mobile)
+    this.hemiLight = new THREE.HemisphereLight(0xdcf2ff, 0x76945a, 1.55);
     this.root.add(this.hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xfff1d0, 1.85);
+    this.sunLight = new THREE.DirectionalLight(0xfff1d0, 2.0);
     this.sunLight.position.set(48, 72, 34);
     this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.set(1024, 1024);
+    const isMob = typeof window !== 'undefined' && (/Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || window.innerWidth <= 820);
+    const shRes = isMob ? 512 : 1024;
+    this.sunLight.shadow.mapSize.set(shRes, shRes);
     this.sunLight.shadow.camera.near = 10;
     this.sunLight.shadow.camera.far = 190;
     const b = 62;
@@ -94,11 +98,6 @@ export class BattlegroundWorld {
     this.sunLight.shadow.camera.bottom = -b;
     this.sunLight.shadow.bias = -0.0006;
     this.root.add(this.sunLight);
-
-    // Subtle cool sky fill light so shaded sides of characters stay super crisp
-    const fillLight = new THREE.DirectionalLight(0x9ed4ff, 0.55);
-    fillLight.position.set(-40, 28, -42);
-    this.root.add(fillLight);
 
     // 3. Fluffy White Daylight Clouds
     const cloudMat = new THREE.MeshBasicMaterial({
@@ -142,27 +141,27 @@ export class BattlegroundWorld {
     beach.receiveShadow = true;
     this.root.add(beach);
 
-    // Lush Sunlit Grassy Battleground Island Floor (Procedural Canvas Texture for rich detail!)
+    // Lush Sunlit Grassy Battleground Island Floor (Compact 256x256 Procedural Texture)
     const c = document.createElement('canvas');
-    c.width = 512;
-    c.height = 512;
+    c.width = 256;
+    c.height = 256;
     const ctx = c.getContext('2d');
     ctx.fillStyle = '#5c9447';
-    ctx.fillRect(0, 0, 512, 512);
-    for (let i = 0; i < 4200; i++) {
-      const x = Math.random() * 512;
-      const y = Math.random() * 512;
+    ctx.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 1800; i++) {
+      const x = Math.random() * 256;
+      const y = Math.random() * 256;
       ctx.fillStyle = Math.random() < 0.5 ? 'rgba(122,174,78,0.34)' : 'rgba(72,118,52,0.34)';
-      ctx.fillRect(x, y, 5 + Math.random() * 8, 5 + Math.random() * 8);
+      ctx.fillRect(x, y, 3 + Math.random() * 4, 3 + Math.random() * 4);
     }
     // Dirt crossroads & tactical stone paths
     ctx.strokeStyle = 'rgba(182, 154, 108, 0.55)';
-    ctx.lineWidth = 26;
+    ctx.lineWidth = 13;
     ctx.beginPath();
-    ctx.moveTo(256, 0);
-    ctx.lineTo(256, 512);
-    ctx.moveTo(0, 256);
-    ctx.lineTo(512, 256);
+    ctx.moveTo(128, 0);
+    ctx.lineTo(128, 256);
+    ctx.moveTo(0, 128);
+    ctx.lineTo(256, 128);
     ctx.stroke();
 
     const grassTex = new THREE.CanvasTexture(c);
@@ -628,10 +627,10 @@ export class BattlegroundWorld {
     barrel.grp.visible = false;
 
     const p = barrel.pos;
-    vfx?.spawnBurst?.(new THREE.Vector3(p.x, 0.9, p.z), 30, 'orange', 11, 14);
-    vfx?.spawnBurst?.(new THREE.Vector3(p.x, 1.0, p.z), 18, 'crimson', 9, 12);
+    vfx?.spawnBurst?.(_tmpP.set(p.x, 0.9, p.z), 30, 'orange', 11, 14);
+    vfx?.spawnBurst?.(_tmpP.set(p.x, 1.0, p.z), 18, 'crimson', 9, 12);
     vfx?.spawnRing?.(p, { color: 0xff5a1f, startScale: 0.6, endScale: 6.8, duration: 0.45 });
-    vfx?.spawnCallout?.(new THREE.Vector3(p.x, 2.2, p.z), 'MAGMA BLAST!', 'callout-crit', 0.95);
+    vfx?.spawnCallout?.(_tmpC.set(p.x, 2.2, p.z), 'MAGMA BLAST!', 'callout-crit', 0.95);
     audio?.playExplosion?.();
 
     // Blast all nearby enemies
@@ -720,8 +719,8 @@ export class BattlegroundWorld {
           player.activateTotemBuff?.(t.kind, 25);
           audio?.playUpgrade?.();
           vfx?.spawnRing?.(t.pos, { color: t.color, startScale: 0.6, endScale: 4.5, duration: 0.45 });
-          vfx?.spawnBurst?.(new THREE.Vector3(t.pos.x, 1.5, t.pos.z), 18, t.kind === 'fury' ? 'orange' : t.kind === 'vitality' ? 'gold' : 'cyan', 7.5);
-          vfx?.spawnCallout?.(new THREE.Vector3(t.pos.x, 2.5, t.pos.z), `${t.label} (25s)!`, 'callout-frost', 1.2);
+          vfx?.spawnBurst?.(_tmpP.set(t.pos.x, 1.5, t.pos.z), 18, t.kind === 'fury' ? 'orange' : t.kind === 'vitality' ? 'gold' : 'cyan', 7.5);
+          vfx?.spawnCallout?.(_tmpC.set(t.pos.x, 2.5, t.pos.z), `${t.label} (25s)!`, 'callout-frost', 1.2);
           onBuffToast?.(`${t.label} ACTIVE · 25s!`);
         }
       }
@@ -747,7 +746,7 @@ export class BattlegroundWorld {
         audio?.playLaunchPad?.();
         vfx?.spawnRing?.(lp.pos, { color: 0x28f5ff, startScale: 0.6, endScale: 4.8, duration: 0.45 });
         vfx?.spawnRing?.(lp.pos, { color: 0xffd24a, startScale: 0.4, endScale: 3.4, duration: 0.38 });
-        vfx?.spawnCallout?.(new THREE.Vector3(lp.pos.x, 2.2, lp.pos.z), 'RUNIC LAUNCH! SLAM [ATK/HEAVY]', 'callout-frost', 1.25);
+        vfx?.spawnCallout?.(_tmpC.set(lp.pos.x, 2.2, lp.pos.z), 'RUNIC LAUNCH! SLAM [ATK/HEAVY]', 'callout-frost', 1.25);
       }
     }
   }

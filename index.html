@@ -96,11 +96,11 @@
           <div class="bars-col">
             <div class="armor-bar-wrap">
               <div id="armor-fill" class="armor-fill lv2"></div>
-              <span id="armor-tag" class="armor-tag">SHIELD 100 / 100</span>
+              <span id="armor-tag" class="armor-tag">SHIELD 150 / 150</span>
             </div>
             <div class="hp-bar-wrap">
               <div id="hp-fill" class="hp-fill"></div>
-              <span id="hp-text" class="hp-text">350 / 350</span>
+              <span id="hp-text" class="hp-text">420 / 420</span>
             </div>
           </div>
         </div>
@@ -127,9 +127,15 @@
       <!-- Bottom-Right: Ultra-Easy Auto-Target Fight Cluster -->
       <div class="hud-bottom-right">
         <div class="fight-cluster">
-          <button id="btn-execute" class="act-execute" type="button" title="Finisher Strike [G / 4]">
+          <button id="btn-execute" class="act-execute" type="button" title="Finisher Strike [4 / T]">
             <span>⚡ FINISHER</span>
-            <small>G</small>
+            <small>4</small>
+          </button>
+
+          <button id="btn-ultimate" class="act-btn act-ultimate" type="button" title="God Slayer Wrath Ultimate [G]">
+            <span class="btn-main">ULTIMATE</span>
+            <span class="btn-key">G</span>
+            <span id="ult-pct" class="btn-cd">50%</span>
           </button>
 
           <button id="btn-pounce" class="act-btn act-pounce" type="button" title="Shadow Pounce [1]">
@@ -252,7 +258,7 @@
         <button id="btn-start-match" class="primary-btn" type="button">DROP INTO BATTLE</button>
 
         <div class="controls-hint">
-          <span><b>PC / LAPTOP:</b> Free Mouse Cursor — Click Any Fight Button Directly! · Right-Click Drag or Q/E Rotate Camera · WASD Move · J/F/1/2/V/Space/G/H Hotkeys</span>
+          <span><b>PC / LAPTOP:</b> Free Mouse Cursor — Click Any Fight Button Directly! · Right-Click Drag or Q/E Rotate Camera · WASD Move · J/F/G/1/2/V/Space/4/H Hotkeys</span>
           <span><b>MOBILE:</b> Left Thumb Move (Up = Sprint) · Right Thumb Camera Drag &amp; Large Auto-Target Fight Buttons</span>
         </div>
       </div>

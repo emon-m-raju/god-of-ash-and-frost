@@ -44,6 +44,7 @@ const dom = {
   heavyCd: $('heavy-cd'),
   pounceCd: $('pounce-cd'),
   warCryCd: $('warcry-cd'),
+  ultPct: $('ult-pct'),
 
   upgradeDrawer: $('upgrade-drawer'),
   drawerShards: $('drawer-shards'),
@@ -90,6 +91,7 @@ const dom = {
     btnHeavy: $('btn-heavy'),
     btnPounce: $('btn-pounce'),
     btnWarCry: $('btn-warcry'),
+    btnUltimate: $('btn-ultimate'),
     btnQuickShot: $('btn-quickshot'),
     btnDodge: $('btn-dodge'),
     btnExecute: $('btn-execute'),
@@ -101,6 +103,26 @@ const dom = {
 };
 
 const game = new Game(dom);
+
+let _rotT1 = null;
+let _rotT2 = null;
+const syncViewportAndControls = () => {
+  game.resize();
+  game.controls.refreshLayout?.();
+  clearTimeout(_rotT1);
+  clearTimeout(_rotT2);
+  _rotT1 = setTimeout(() => {
+    game.resize();
+    game.controls.refreshLayout?.();
+  }, 120);
+  _rotT2 = setTimeout(() => {
+    game.resize();
+    game.controls.refreshLayout?.();
+  }, 350);
+};
+window.addEventListener('resize', syncViewportAndControls);
+window.addEventListener('orientationchange', syncViewportAndControls);
+window.visualViewport?.addEventListener('resize', syncViewportAndControls);
 
 const stopDown = (el) => {
   el?.addEventListener('pointerdown', (e) => e.stopPropagation());

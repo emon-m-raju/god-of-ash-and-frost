@@ -154,6 +154,25 @@ export class VFXManager {
       this.warningLines.push({ mesh, mat, active: false, life: 0, maxLife: 0.65 });
     }
 
+    // Pooled towering vertical Lightning Pillars for God Slayer Wrath Ultimate
+    this.pillars = [];
+    const pillarGeo = new THREE.CylinderGeometry(0.45, 0.85, 22, 10, 1, true);
+    pillarGeo.translate(0, 11, 0);
+    for (let i = 0; i < 4; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: i % 2 === 0 ? 0x28f5ff : 0xffd24a,
+        transparent: true,
+        opacity: 0.92,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      });
+      const mesh = new THREE.Mesh(pillarGeo, mat);
+      mesh.visible = false;
+      scene.add(mesh);
+      this.pillars.push({ mesh, mat, active: false, life: 0, maxLife: 0.55 });
+    }
+
     // Pooled jagged Chain Lightning Arcs (for Stormbreaker Thunder Axe)
     this.lightningArcs = [];
     for (let i = 0; i < 6; i++) {
@@ -312,6 +331,18 @@ export class VFXManager {
     wl.mesh.visible = true;
   }
 
+  spawnLightningPillar(pos, color = 0x28f5ff, scale = 1.0) {
+    const p = this.pillars.find((item) => !item.active) || this.pillars[0];
+    p.active = true;
+    p.life = 0;
+    p.maxLife = 0.55;
+    p.mat.color.setHex(color);
+    p.mat.opacity = 0.92;
+    p.mesh.position.set(pos.x, pos.y, pos.z);
+    p.mesh.scale.set(scale, 1, scale);
+    p.mesh.visible = true;
+  }
+
   spawnLightningArc(fromPos, toPos, color = 0x9cf7ff) {
     const arc = this.lightningArcs.find((a) => !a.active) || this.lightningArcs[0];
     arc.active = true;
@@ -434,6 +465,21 @@ export class VFXManager {
       }
       const p = wl.life / wl.maxLife;
       wl.mat.opacity = 0.45 + Math.sin(p * Math.PI * 8) * 0.35;
+    }
+
+    // Update God Slayer Lightning Pillars
+    for (let i = 0; i < this.pillars.length; i++) {
+      const pl = this.pillars[i];
+      if (!pl.active) continue;
+      pl.life += dt;
+      if (pl.life >= pl.maxLife) {
+        pl.active = false;
+        pl.mesh.visible = false;
+        continue;
+      }
+      const prog = pl.life / pl.maxLife;
+      pl.mesh.rotation.y += 12 * dt;
+      pl.mat.opacity = (1 - prog) * 0.92;
     }
 
     // Update chain lightning arcs

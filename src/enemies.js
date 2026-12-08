@@ -13,6 +13,141 @@ import {
 } from './textures.js';
 
 const _proj = new THREE.Vector3();
+const _enTmpA = new THREE.Vector3();
+const _enTmpB = new THREE.Vector3();
+const _raiderMatCache = new Map();
+
+function getSharedRaiderMats(type, isValk) {
+  const key = `${type}_${isValk ? 1 : 0}`;
+  if (_raiderMatCache.has(key)) return _raiderMatCache.get(key);
+
+  const isRegion = type === 'regionboss';
+  const isMini = type === 'miniboss' || isRegion;
+  const isShield = type === 'shield';
+  const isMarksman = type === 'marksman';
+
+  const skinMaps = getSkinMaps();
+  const metalMaps = getMetalMaps();
+  const leatherMaps = getLeatherMaps();
+  const fabricMaps = getFabricMaps();
+  const furMaps = getFurMaps();
+  const obsidianMaps = getObsidianMaps();
+
+  const armorColor = isValk
+    ? 0x26394d
+    : isRegion
+      ? 0x4b2c1a
+      : isMini
+        ? 0x2a2434
+        : isShield
+          ? 0x353c48
+          : isMarksman
+            ? 0x243036
+            : 0x382826;
+  const accentColor = isValk
+    ? 0x28f5ff
+    : isRegion
+      ? 0xffa62b
+      : isMini
+        ? 0xff9f1c
+        : isShield
+          ? 0xd69a2d
+          : isMarksman
+            ? 0xe03248
+            : 0xe25822;
+  const skinTint = isValk ? 0xd9ad92 : isMini ? 0xa97d65 : isShield ? 0xb58669 : 0xc08c6c;
+  const useObsidian = isMini && !isValk;
+  const plateMaps = useObsidian ? obsidianMaps : metalMaps;
+  const eyeHex = isValk ? 0x38f5ff : isMini ? 0xffbf38 : isShield ? 0xffd25a : isMarksman ? 0xff465c : 0xff8c38;
+
+  const mats = {
+    skinMat: new THREE.MeshStandardMaterial({
+      color: skinTint,
+      map: skinMaps.map,
+      bumpMap: skinMaps.bumpMap,
+      bumpScale: 0.012,
+      roughnessMap: skinMaps.roughnessMap,
+      roughness: 0.62,
+      metalness: 0.03
+    }),
+    armorMat: new THREE.MeshStandardMaterial({
+      color: armorColor,
+      map: plateMaps.map,
+      bumpMap: plateMaps.bumpMap,
+      bumpScale: useObsidian ? 0.028 : 0.018,
+      roughnessMap: plateMaps.roughnessMap,
+      roughness: isValk ? 0.28 : 0.38,
+      metalness: isValk ? 0.82 : 0.72
+    }),
+    steelMat: new THREE.MeshStandardMaterial({
+      color: isValk ? 0x99b8cc : 0x8a95a2,
+      map: metalMaps.map,
+      bumpMap: metalMaps.bumpMap,
+      bumpScale: 0.018,
+      roughnessMap: metalMaps.roughnessMap,
+      roughness: 0.25,
+      metalness: 0.88
+    }),
+    leatherMat: new THREE.MeshStandardMaterial({
+      color: isMarksman ? 0x3c2e24 : isShield ? 0x4b3322 : 0x543824,
+      map: leatherMaps.map,
+      bumpMap: leatherMaps.bumpMap,
+      bumpScale: 0.022,
+      roughnessMap: leatherMaps.roughnessMap,
+      roughness: 0.72,
+      metalness: 0.08
+    }),
+    clothMat: new THREE.MeshStandardMaterial({
+      color: isValk ? 0x1a3346 : isMarksman ? 0x1d262c : isShield ? 0x2c2520 : 0x2f2321,
+      map: fabricMaps.map,
+      bumpMap: fabricMaps.bumpMap,
+      bumpScale: 0.016,
+      roughness: 0.86,
+      metalness: 0.04,
+      side: THREE.DoubleSide
+    }),
+    furMat: new THREE.MeshStandardMaterial({
+      color: isValk ? 0xcbd5df : isMini ? 0x4a3b32 : 0x625347,
+      map: furMaps.map,
+      bumpMap: furMaps.bumpMap,
+      bumpScale: 0.035,
+      roughness: 0.92,
+      metalness: 0.02
+    }),
+    accentMat: new THREE.MeshStandardMaterial({
+      color: accentColor,
+      emissive: new THREE.Color(accentColor),
+      emissiveIntensity: isMini ? 0.42 : 0.28,
+      roughness: 0.32,
+      metalness: 0.65
+    }),
+    hairMat: new THREE.MeshStandardMaterial({
+      color: isValk ? 0x1d1a22 : 0x241914,
+      bumpMap: furMaps.bumpMap,
+      bumpScale: 0.02,
+      roughness: 0.82,
+      metalness: 0.05
+    }),
+    hornMat: new THREE.MeshStandardMaterial({
+      color: isRegion ? 0xd2b382 : 0xb29a78,
+      bumpMap: furMaps.bumpMap,
+      bumpScale: 0.02,
+      roughness: 0.56,
+      metalness: 0.1
+    }),
+    eyeBallMat: new THREE.MeshBasicMaterial({ map: getEyeTexture(eyeHex) }),
+    corneaMat: new THREE.MeshPhysicalMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.24,
+      roughness: 0.04,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.04
+    })
+  };
+  _raiderMatCache.set(key, mats);
+  return mats;
+}
 
 function shortestAngleDiff(current, target) {
   let diff = (target - current) % (Math.PI * 2);
@@ -176,125 +311,19 @@ class Raider {
     else if (isShield) this.visual.scale.setScalar(1.16);
     else if (!isMarksman) this.visual.scale.setScalar(1.04);
 
-    const skinMaps = getSkinMaps();
-    const metalMaps = getMetalMaps();
-    const leatherMaps = getLeatherMaps();
-    const fabricMaps = getFabricMaps();
-    const furMaps = getFurMaps();
-    const obsidianMaps = getObsidianMaps();
-
-    const armorColor = isValk
-      ? 0x26394d
-      : isRegion
-        ? 0x4b2c1a
-        : isMini
-          ? 0x2a2434
-          : isShield
-            ? 0x353c48
-            : isMarksman
-              ? 0x243036
-              : 0x382826;
-    const accentColor = isValk
-      ? 0x28f5ff
-      : isRegion
-        ? 0xffa62b
-        : isMini
-          ? 0xff9f1c
-          : isShield
-            ? 0xd69a2d
-            : isMarksman
-              ? 0xe03248
-              : 0xe25822;
-    const skinTint = isValk ? 0xd9ad92 : isMini ? 0xa97d65 : isShield ? 0xb58669 : 0xc08c6c;
-
-    const skinMat = new THREE.MeshStandardMaterial({
-      color: skinTint,
-      map: skinMaps.map,
-      bumpMap: skinMaps.bumpMap,
-      bumpScale: 0.012,
-      roughnessMap: skinMaps.roughnessMap,
-      roughness: 0.62,
-      metalness: 0.03
-    });
-    const useObsidian = isMini && !isValk;
-    const plateMaps = useObsidian ? obsidianMaps : metalMaps;
-    const armorMat = new THREE.MeshStandardMaterial({
-      color: armorColor,
-      map: plateMaps.map,
-      bumpMap: plateMaps.bumpMap,
-      bumpScale: useObsidian ? 0.028 : 0.018,
-      roughnessMap: plateMaps.roughnessMap,
-      roughness: isValk ? 0.28 : 0.38,
-      metalness: isValk ? 0.82 : 0.72
-    });
-    const steelMat = new THREE.MeshStandardMaterial({
-      color: isValk ? 0x99b8cc : 0x8a95a2,
-      map: metalMaps.map,
-      bumpMap: metalMaps.bumpMap,
-      bumpScale: 0.018,
-      roughnessMap: metalMaps.roughnessMap,
-      roughness: 0.25,
-      metalness: 0.88
-    });
-    const leatherMat = new THREE.MeshStandardMaterial({
-      color: isMarksman ? 0x3c2e24 : isShield ? 0x4b3322 : 0x543824,
-      map: leatherMaps.map,
-      bumpMap: leatherMaps.bumpMap,
-      bumpScale: 0.022,
-      roughnessMap: leatherMaps.roughnessMap,
-      roughness: 0.72,
-      metalness: 0.08
-    });
-    const clothMat = new THREE.MeshStandardMaterial({
-      color: isValk ? 0x1a3346 : isMarksman ? 0x1d262c : isShield ? 0x2c2520 : 0x2f2321,
-      map: fabricMaps.map,
-      bumpMap: fabricMaps.bumpMap,
-      bumpScale: 0.016,
-      roughness: 0.86,
-      metalness: 0.04,
-      side: THREE.DoubleSide
-    });
-    const furMat = new THREE.MeshStandardMaterial({
-      color: isValk ? 0xcbd5df : isMini ? 0x4a3b32 : 0x625347,
-      map: furMaps.map,
-      bumpMap: furMaps.bumpMap,
-      bumpScale: 0.035,
-      roughness: 0.92,
-      metalness: 0.02
-    });
-    const accentMat = new THREE.MeshStandardMaterial({
-      color: accentColor,
-      emissive: new THREE.Color(accentColor),
-      emissiveIntensity: isMini ? 0.42 : 0.28,
-      roughness: 0.32,
-      metalness: 0.65
-    });
-    const hairMat = new THREE.MeshStandardMaterial({
-      color: isValk ? 0x1d1a22 : 0x241914,
-      bumpMap: furMaps.bumpMap,
-      bumpScale: 0.02,
-      roughness: 0.82,
-      metalness: 0.05
-    });
-    const hornMat = new THREE.MeshStandardMaterial({
-      color: isRegion ? 0xd2b382 : 0xb29a78,
-      bumpMap: furMaps.bumpMap,
-      bumpScale: 0.02,
-      roughness: 0.56,
-      metalness: 0.1
-    });
-
-    const eyeHex = isValk ? 0x38f5ff : isMini ? 0xffbf38 : isShield ? 0xffd25a : isMarksman ? 0xff465c : 0xff8c38;
-    const eyeTex = getEyeTexture(eyeHex);
-    const eyeBallMat = new THREE.MeshBasicMaterial({ map: eyeTex });
-    const corneaMat = new THREE.MeshPhysicalMaterial({
-      color: 0xffffff,
-      transparent: true,
-      opacity: 0.24,
-      roughness: 0.04,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.04
-    });
+    const {
+      skinMat,
+      armorMat,
+      steelMat,
+      leatherMat,
+      clothMat,
+      furMat,
+      accentMat,
+      hairMat,
+      hornMat,
+      eyeBallMat,
+      corneaMat
+    } = getSharedRaiderMats(this.type, isValk);
 
     const castShadowObj = (o) => {
       o.castShadow = true;
@@ -1210,11 +1239,11 @@ class Raider {
               });
             } else {
               this.nextAttackKind = 'bolt';
-              const startWarn = new THREE.Vector3(this.root.position.x, 1.35, this.root.position.z);
-              this.vfx.spawnWarningLine(startWarn, player.position.clone().add(new THREE.Vector3(0, 1.15, 0)), {
-                color: 0xff2846,
-                duration: 0.65
-              });
+            const startWarn = _enTmpA.set(this.root.position.x, 1.35, this.root.position.z);
+            this.vfx.spawnWarningLine(startWarn, _enTmpB.set(player.position.x, player.position.y + 1.15, player.position.z), {
+              color: 0xff2846,
+              duration: 0.65
+            });
             }
           }
         }
@@ -1231,7 +1260,7 @@ class Raider {
             this.telegraphMat.opacity = 0;
             this.telegraphOrb.scale.setScalar(1);
             this.vfx.spawnRing(this.root.position, { color: 0xff8a1f, startScale: 0.5, endScale: 4.6, duration: 0.38 });
-            this.vfx.spawnBurst(this.root.position.clone().add(new THREE.Vector3(0, 0.4, 0)), 18, 'orange', 8.0);
+            this.vfx.spawnBurst(_enTmpA.set(this.root.position.x, 0.4, this.root.position.z), 18, 'orange', 8.0);
             callbacks?.audio?.playHeavySlam?.();
             if (dist <= (this.isRegionBoss ? 4.6 : 4.1) && player.isAlive()) {
               player.receiveDamage(this.isRegionBoss ? 15 : 12, callbacks, this.root.position);

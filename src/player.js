@@ -13,6 +13,8 @@ const _fwd = new THREE.Vector3();
 const _right = new THREE.Vector3();
 const _move = new THREE.Vector3();
 const _toTarget = new THREE.Vector3();
+const _pTmp = new THREE.Vector3();
+const _pTmp2 = new THREE.Vector3();
 
 function shortestAngleDiff(current, target) {
   let diff = (target - current) % (Math.PI * 2);
@@ -1079,17 +1081,17 @@ export class Player {
   }
 
   applyArmoryBonuses({ damageLevel = 0, vitalityLevel = 0, pounceLevel = 0, critLevel = 0 } = {}) {
-    const prevMaxHp = this.maxHp || 350;
-    const prevMaxArmor = this.maxArmor || 100;
+    const prevMaxHp = this.maxHp || 420;
+    const prevMaxArmor = this.maxArmor || 150;
 
     this.armory = { damageLevel, vitalityLevel, pounceLevel, critLevel };
     this.dmgMult = 1 + damageLevel * 0.15;
     this.pounceDmgMult = 1 + pounceLevel * 0.15;
     this.pounceMaxCooldown = Math.max(3.0, 7.0 - pounceLevel * 0.65);
-    this.critChance = Math.min(0.75, 0.12 + critLevel * 0.06);
+    this.critChance = Math.min(0.78, 0.14 + critLevel * 0.06);
 
-    const newMaxHp = 350 + vitalityLevel * 40;
-    const newMaxArmor = 100 + vitalityLevel * 20;
+    const newMaxHp = 420 + vitalityLevel * 40;
+    const newMaxArmor = 150 + vitalityLevel * 25;
     if (newMaxHp > prevMaxHp) {
       this.hp = Math.min(newMaxHp, this.hp + (newMaxHp - prevMaxHp));
     }
@@ -1104,8 +1106,50 @@ export class Player {
     const bonusCrit = this.furyTimer > 0 ? 0.18 : 0;
     const isCrit = Math.random() < Math.min(0.9, this.critChance + bonusCrit);
     return {
-      dmg: Math.round(baseDmg * (isCrit ? 1.85 : 1.0)),
+      dmg: Math.round(baseDmg * (isCrit ? 2.2 : 1.0)),
       isCrit
+    };
+  }
+
+  addUltCharge(amount = 0) {
+    this.ultCharge = Math.min(this.maxUltCharge, Math.max(0, (this.ultCharge || 0) + amount));
+  }
+
+  applyMeleeLifesteal() {
+    if (!this.isAlive()) return;
+    this.hp = Math.min(this.maxHp, this.hp + 5);
+  }
+
+  triggerUltimate(autoTarget, cameraYaw) {
+    if (!this.isAlive() || this.ultCharge < this.maxUltCharge) return null;
+    this.ultCharge = 0;
+    this.ultBuffTimer = 6.0; // 6s Super Armor + Rapid Attack Speed
+    this.ultAnimTimer = 0.65;
+    this.invulnTimer = Math.max(this.invulnTimer, 0.95);
+    this.crouching = false;
+
+    // Magnet rotate & leap toward nearest enemy or Void King within 14m
+    this._faceAndLunge(autoTarget, cameraYaw, 5.2);
+    this.vy = 9.5;
+    this.isGrounded = false;
+    this.audio.playGodSlayer?.();
+
+    const p = this.root.position;
+    this.vfx.spawnLightningPillar?.(_pTmp.set(p.x - 1.2, 0, p.z - 0.8), 0x28f5ff, 1.15);
+    this.vfx.spawnLightningPillar?.(_pTmp.set(p.x + 1.2, 0, p.z + 0.8), 0xffd24a, 1.15);
+    this.vfx.spawnRing(p, { color: 0x28f5ff, startScale: 0.8, endScale: 14.0, duration: 0.62 });
+    this.vfx.spawnRing(p, { color: 0xffd24a, startScale: 0.6, endScale: 11.5, duration: 0.52 });
+    this.vfx.spawnBurst(_pTmp.set(p.x, 1.4, p.z), 32, 'gold', 11.5);
+    this.vfx.spawnBurst(_pTmp.set(p.x, 1.6, p.z), 24, 'cyan', 10.5);
+    this.vfx.spawnCallout(_pTmp2.set(p.x, 2.8, p.z), 'GOD SLAYER WRATH!', 'callout-parry', 1.45);
+
+    const buffDmgMul = (this.overchargeTimer > 0 ? 1.25 : 1.0) * (this.furyTimer > 0 ? 1.35 : 1.0) * (this.warCryTimer > 0 ? 1.3 : 1.0);
+    const tierMul = this.dmgMult * buffDmgMul * (1 + (this.weaponTier - 1) * 0.2);
+    return {
+      pos: p.clone(),
+      range: 14.0,
+      dmg: Math.round(280 * tierMul),
+      bossDmg: Math.round(360 * tierMul)
     };
   }
 
@@ -1190,15 +1234,19 @@ export class Player {
     this.root.rotation.y = 0;
 
     const vit = this.armory?.vitalityLevel || 0;
-    this.maxHp = 350 + vit * 40;
+    this.maxHp = 420 + vit * 40;
     this.hp = this.maxHp;
     this.armorLevel = 2;
-    this.maxArmor = 100 + vit * 20;
+    this.maxArmor = 150 + vit * 25;
     this.armor = this.maxArmor;
     this.medkits = 3;
     this.medkitDuration = 0.8;
     this.medkitTimer = 0;
     this.weaponTier = 1;
+    this.ultCharge = 50;
+    this.maxUltCharge = 100;
+    this.ultBuffTimer = 0;
+    this.ultAnimTimer = 0;
 
     this.dmgMult = 1 + (this.armory?.damageLevel || 0) * 0.15;
     this.pounceDmgMult = 1 + (this.armory?.pounceLevel || 0) * 0.15;
@@ -1332,8 +1380,8 @@ export class Player {
   }
 
   equipArmor(level) {
-    const vitBonus = (this.armory?.vitalityLevel || 0) * 20;
-    const caps = [0, 50 + vitBonus, 100 + vitBonus, 150 + vitBonus];
+    const vitBonus = (this.armory?.vitalityLevel || 0) * 25;
+    const caps = [0, 75 + vitBonus, 150 + vitBonus, 210 + vitBonus];
     const newMax = caps[Math.min(3, Math.max(1, level))];
     if (level > this.armorLevel || this.armor < newMax) {
       this.armorLevel = Math.max(this.armorLevel, level);
@@ -1363,14 +1411,14 @@ export class Player {
     return this.useMedkit();
   }
 
-  healOnKill(amount = 25) {
+  healOnKill(amount = 35) {
     if (!this.isAlive()) return;
     const prev = this.hp;
     this.hp = Math.min(this.maxHp, this.hp + amount);
     const gained = Math.round(this.hp - prev);
     if (gained > 0) {
-      this.vfx.spawnBurst(this.root.position.clone().add(new THREE.Vector3(0, 1.2, 0)), 10, 'frost', 4.5);
-      this.vfx.spawnCallout(this.root.position.clone().add(new THREE.Vector3(0, 2.25, 0)), `+${gained} HP`, 'callout-heal');
+      this.vfx.spawnBurst(_pTmp.set(this.root.position.x, 1.2, this.root.position.z), 10, 'frost', 4.5);
+      this.vfx.spawnCallout(_pTmp2.set(this.root.position.x, 2.25, this.root.position.z), `+${gained} HP`, 'callout-heal');
     }
   }
 
@@ -1503,27 +1551,29 @@ export class Player {
     }
     if (this.invulnTimer > 0 || this.damageCooldown > 0) return false;
     let dmg = this.vitalityBuffTimer > 0 ? Math.round(rawDmg * 0.85) : rawDmg;
+    if (this.ultBuffTimer > 0) dmg = Math.round(dmg * 0.6); // 6s Super Armor protection
     if (this.armor > 0) {
       const absorbed = Math.min(this.armor, Math.round(dmg * 0.55));
       this.armor -= absorbed;
       dmg -= absorbed;
     }
     this.hp = Math.max(0, this.hp - dmg);
-    this.damageCooldown = 0.8;
+    this.damageCooldown = 0.85;
+    this.addUltCharge(14);
     this.audio.playPlayerHurt();
-    this.vfx.spawnBurst(this.root.position.clone().add(new THREE.Vector3(0, 1.2, 0)), 8, 'crimson', 5.5);
+    this.vfx.spawnBurst(_pTmp.set(this.root.position.x, 1.2, this.root.position.z), 8, 'crimson', 5.5);
     callbacks?.onPlayerHurt?.(dmg, sourcePos);
     return true;
   }
 
-  _faceAndLunge(autoTarget, cameraYaw, maxStep = 1.65) {
+  _faceAndLunge(autoTarget, cameraYaw, maxStep = 2.4) {
     if (autoTarget && autoTarget.isAlive()) {
       const dx = autoTarget.position.x - this.root.position.x;
       const dz = autoTarget.position.z - this.root.position.z;
       const dist = Math.hypot(dx, dz);
-      if (dist <= 12.5 && dist > 0.001) {
+      if (dist <= 14.0 && dist > 0.001) {
         this.yaw = Math.atan2(-dx, -dz);
-        const desiredGap = autoTarget.isBoss ? 2.5 : 1.75;
+        const desiredGap = autoTarget.isBoss ? 2.6 : 1.75;
         if (dist > desiredGap) {
           const step = Math.min(maxStep, dist - desiredGap);
           this.lungeDir.set(dx / dist, 0, dz / dist);
@@ -1542,8 +1592,8 @@ export class Player {
   }
 
   _fireQuickBolt(cameraYaw, aimTargetPoint, autoShotTarget) {
-    const atkSpdMul = (this.overchargeTimer > 0 ? 1.5 : 1.0) * (this.warCryTimer > 0 ? 1.4 : 1.0);
-    this.fireCooldown = 0.25 / atkSpdMul;
+    const atkSpdMul = (this.overchargeTimer > 0 ? 1.5 : 1.0) * (this.warCryTimer > 0 ? 1.4 : 1.0) * (this.ultBuffTimer > 0 ? 1.35 : 1.0);
+    this.fireCooldown = 0.24 / atkSpdMul;
 
     let targetPos = aimTargetPoint;
     let lockTarget = null;
@@ -1556,9 +1606,9 @@ export class Player {
         // If Void King has orbiting Shield Crystals in Phase 2, lock onto the active crystal!
         const activeCrystal = autoShotTarget.getNearestCrystal?.(this.root.position);
         if (activeCrystal) {
-          targetPos = activeCrystal.pos.clone();
+          targetPos = activeCrystal.pos;
         } else {
-          targetPos = new THREE.Vector3(
+          targetPos = _pTmp.set(
             autoShotTarget.position.x,
             autoShotTarget.position.y + (autoShotTarget.isBoss ? 2.2 : 1.28),
             autoShotTarget.position.z
@@ -1594,11 +1644,11 @@ export class Player {
     const grp = new THREE.Group();
     grp.add(mesh);
     grp.position.copy(muzzle);
-    grp.lookAt(muzzle.clone().add(dir));
+    grp.lookAt(_pTmp2.copy(muzzle).add(dir));
     this.scene.add(grp);
 
     const buffDmgMul = (this.overchargeTimer > 0 ? 1.25 : 1.0) * (this.furyTimer > 0 ? 1.35 : 1.0) * (this.warCryTimer > 0 ? 1.3 : 1.0);
-    const baseDmg = 52 * this.dmgMult * buffDmgMul * (1 + (this.weaponTier - 1) * 0.2);
+    const baseDmg = 78 * this.dmgMult * buffDmgMul * (1 + (this.weaponTier - 1) * 0.2);
     const { dmg, isCrit } = this.rollDamage(baseDmg);
     this.bolts.push({
       mesh: grp,
@@ -1621,13 +1671,14 @@ export class Player {
   }
 
   update(dt, input, cameraYaw, aimTargetPoint, world, enemies, callbacks, autoTarget = null, autoShotTarget = null, elapsed = 0, enemyManager = null) {
-    const events = { firedBolt: false, meleeHit: null, aerialSlam: null, axeCaught: false, hitStop: 0 };
+    const events = { firedBolt: false, meleeHit: null, aerialSlam: null, ultimateHit: null, axeCaught: false, hitStop: 0 };
     if (!this.isAlive()) {
       this.visual.rotation.x = THREE.MathUtils.lerp(this.visual.rotation.x, Math.PI * 0.46, dt * 8);
       this.companion?.update(dt, elapsed, this, world, enemies, callbacks);
       return events;
     }
 
+    this.addUltCharge(dt * 1.4);
     if (this.fireCooldown > 0) this.fireCooldown -= dt;
     if (this.dodgeCooldown > 0) this.dodgeCooldown -= dt;
     if (this.invulnTimer > 0) this.invulnTimer -= dt;
@@ -1638,6 +1689,8 @@ export class Player {
     if (this.warCryCooldown > 0) this.warCryCooldown = Math.max(0, this.warCryCooldown - dt);
     if (this.warCryTimer > 0) this.warCryTimer = Math.max(0, this.warCryTimer - dt);
     if (this.warCryAnimTimer > 0) this.warCryAnimTimer = Math.max(0, this.warCryAnimTimer - dt);
+    if (this.ultBuffTimer > 0) this.ultBuffTimer = Math.max(0, this.ultBuffTimer - dt);
+    if (this.ultAnimTimer > 0) this.ultAnimTimer = Math.max(0, this.ultAnimTimer - dt);
     if (this.counterTimer > 0) this.counterTimer = Math.max(0, this.counterTimer - dt);
     if (this.overchargeTimer > 0) this.overchargeTimer = Math.max(0, this.overchargeTimer - dt);
     if (this.swiftnessTimer > 0) this.swiftnessTimer = Math.max(0, this.swiftnessTimer - dt);
@@ -1794,6 +1847,14 @@ export class Player {
     world.resolveObstacles(this.root.position, 0.55);
     this.root.rotation.y = this.yaw;
 
+    if (input.ultimate) {
+      const uRes = this.triggerUltimate(autoTarget || autoShotTarget, cameraYaw);
+      if (uRes) {
+        events.ultimateHit = uRes;
+        events.hitStop = Math.max(events.hitStop, 0.06);
+      }
+    }
+
     if (input.warCry && this.warCryCooldown <= 0) {
       this.triggerWarCry();
     }
@@ -1806,7 +1867,7 @@ export class Player {
       events.firedBolt = this._fireQuickBolt(cameraYaw, aimTargetPoint, autoShotTarget || autoTarget);
     }
 
-    const atkSpeedMul = (this.overchargeTimer > 0 ? 1.5 : 1.0) * (this.warCryTimer > 0 ? 1.4 : 1.0);
+    const atkSpeedMul = (this.overchargeTimer > 0 ? 1.5 : 1.0) * (this.warCryTimer > 0 ? 1.4 : 1.0) * (this.ultBuffTimer > 0 ? 1.35 : 1.0);
 
     if (input.heavy && this.heavyCooldown <= 0 && this.dodgeTimer <= 0) {
       this.heavyCooldown = this.heavyMaxCooldown / atkSpeedMul;
@@ -1848,7 +1909,15 @@ export class Player {
       }
     }
 
-    if (this.warCryAnimTimer > 0 && this.meleeTimer <= 0) {
+    if (this.ultAnimTimer > 0) {
+      const up = 1 - this.ultAnimTimer / 0.65;
+      visRotY = up * Math.PI * 2;
+      torsoX = THREE.MathUtils.lerp(0.35, -0.45, up);
+      rArmX = THREE.MathUtils.lerp(2.7, -0.85, up);
+      rForeX = 0.1;
+      rArmZ = -0.65;
+      lArmX = THREE.MathUtils.lerp(2.2, -0.4, up);
+    } else if (this.warCryAnimTimer > 0 && this.meleeTimer <= 0) {
       const wp = Math.sin((this.warCryAnimTimer / 0.72) * Math.PI);
       torsoX = 0.22 * wp;
       headLookX = 0.35 * wp;
@@ -1869,9 +1938,9 @@ export class Player {
           this.vfx.spawnSlashArc(this.root.position, this.yaw, 0.16, 0xffd24a, 2.05, false);
           this.vfx.spawnSlashArc(this.root.position, this.yaw, -0.2, 0x28f5ff, 2.05, true);
           this.vfx.spawnRing(this.root.position, { color: 0xffd24a, startScale: 0.6, endScale: 4.8, duration: 0.36 });
-          this.vfx.spawnCallout(this.root.position.clone().add(new THREE.Vector3(0, 2.35, 0)), 'COUNTER-CLEAVE!', 'callout-parry', 0.9);
+          this.vfx.spawnCallout(_pTmp.set(this.root.position.x, 2.35, this.root.position.z), 'COUNTER-CLEAVE!', 'callout-parry', 0.9);
           events.meleeHit = {
-            dmg: Math.round(135 * tierMul * 1.65),
+            dmg: Math.round(202 * tierMul * 1.65),
             isCrit: true,
             isCounter: true,
             range: 5.0,
@@ -1887,7 +1956,7 @@ export class Player {
           this.vfx.spawnSlashArc(this.root.position, this.yaw, 0.14, 0x28f5ff, 1.85, false);
           this.vfx.spawnSlashArc(this.root.position, this.yaw, -0.18, 0xff2e4c, 1.85, true);
           this.vfx.spawnRing(this.root.position, { color: 0x28f5ff, startScale: 0.6, endScale: 4.4, duration: 0.32 });
-          const { dmg, isCrit } = this.rollDamage(92 * tierMul);
+          const { dmg, isCrit } = this.rollDamage(138 * tierMul);
           events.meleeHit = {
             dmg,
             isCrit,
@@ -1903,10 +1972,10 @@ export class Player {
         } else {
           const isSlot1 = this.activeSlot === 1;
           const isBlades = this.activeSlot === 3;
-          const table = isSlot1 ? [48, 52, 58, 76] : isBlades ? [46, 48, 52, 68] : [70, 76, 94];
+          const table = isSlot1 ? [72, 78, 88, 114] : isBlades ? [69, 72, 78, 102] : [105, 114, 141];
           const base = table[Math.min(table.length - 1, Math.max(0, this.meleeStep - 1))];
           const isFinisherStep = this.meleeStep === (isSlot1 || isBlades ? 4 : 3);
-          const color = this.overchargeTimer > 0 ? 0xffd24a : this.meleeStep % 2 === 0 ? 0xff2e4c : 0x28f5ff;
+          const color = this.overchargeTimer > 0 || this.ultBuffTimer > 0 ? 0xffd24a : this.meleeStep % 2 === 0 ? 0xff2e4c : 0x28f5ff;
 
           this.vfx.spawnSlashArc(
             this.root.position,
@@ -1996,7 +2065,7 @@ export class Player {
           if (dx * dx + dz * dz < hitR * hitR && b.pos.y >= e.position.y && b.pos.y <= e.position.y + (e.isBoss ? 4.3 : 2.5)) {
             const headMinY = e.position.y + (e.isBoss ? 3.05 : 1.52);
             const isHeadshot = b.pos.y >= headMinY;
-            callbacks?.onBoltHitEnemy?.(e, b.dmg * (isHeadshot ? 1.5 : 1), isHeadshot || b.isCrit, b.pos);
+            callbacks?.onBoltHitEnemy?.(e, b.dmg * (isHeadshot ? 2.2 : 1), isHeadshot || b.isCrit, b.pos);
             hit = true;
             break;
           }
@@ -2046,7 +2115,7 @@ export class Player {
         if (dx * dx + dz * dz < hitR * hitR && Math.abs(this.axePos.y - (e.position.y + 1.3)) < 1.8) {
           this.axeHitSet.add(e);
           const buffDmgMul = (this.overchargeTimer > 0 ? 1.25 : 1.0) * (this.furyTimer > 0 ? 1.35 : 1.0) * (this.warCryTimer > 0 ? 1.3 : 1.0);
-          const dmg = Math.round(100 * this.dmgMult * buffDmgMul * (1 + (this.weaponTier - 1) * 0.2));
+          const dmg = Math.round(150 * this.dmgMult * buffDmgMul * (1 + (this.weaponTier - 1) * 0.2));
           callbacks?.onAxeHitEnemy?.(e, dmg, this.axePos);
           this.axeState = 'embedded';
           this.audio.playAxeStick();
@@ -2086,7 +2155,7 @@ export class Player {
         if (!e.isAlive() || this.axeHitSet.has(e)) continue;
         if (Math.hypot(e.position.x - this.axePos.x, e.position.z - this.axePos.z) < 1.25) {
           this.axeHitSet.add(e);
-          const returnDmg = Math.round(65 * this.dmgMult * (1 + (this.weaponTier - 1) * 0.2));
+          const returnDmg = Math.round(98 * this.dmgMult * (1 + (this.weaponTier - 1) * 0.2));
           callbacks?.onAxeHitEnemy?.(e, returnDmg, this.axePos);
         }
       }
@@ -2150,7 +2219,15 @@ export class Player {
       headLookY = THREE.MathUtils.clamp(shortestAngleDiff(this.yaw, tYaw), -0.58, 0.58);
     }
 
-    if (this.warCryAnimTimer > 0 && this.meleeTimer <= 0) {
+    if (this.ultAnimTimer > 0) {
+      const up = 1 - this.ultAnimTimer / 0.65;
+      visRotY = up * Math.PI * 2;
+      torsoX = THREE.MathUtils.lerp(0.35, -0.45, up);
+      rArmX = THREE.MathUtils.lerp(2.7, -0.85, up);
+      rForeX = 0.1;
+      rArmZ = -0.65;
+      lArmX = THREE.MathUtils.lerp(2.2, -0.4, up);
+    } else if (this.warCryAnimTimer > 0 && this.meleeTimer <= 0) {
       const wp = Math.sin((this.warCryAnimTimer / 0.72) * Math.PI);
       torsoX = 0.22 * wp;
       headLookX = 0.35 * wp;
@@ -2173,7 +2250,7 @@ export class Player {
       }
     }
 
-    this.visual.rotation.y = (this.meleeKind === 'heavy' || this.meleeKind === 'counter') && this.meleeTimer > 0
+    this.visual.rotation.y = ((this.meleeKind === 'heavy' || this.meleeKind === 'counter') && this.meleeTimer > 0) || this.ultAnimTimer > 0
       ? visRotY
       : THREE.MathUtils.lerp(this.visual.rotation.y, 0, k);
 

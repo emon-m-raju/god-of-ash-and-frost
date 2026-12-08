@@ -592,6 +592,15 @@ export class SoundEngine {
     this._noiseBurst({ duration: 0.45, filterType: 'bandpass', startFreq: 1100, endFreq: 420, q: 1.1, gain: 0.26, delay: 0.05 });
   }
 
+  playGodSlayer() {
+    if (!this._ready()) return;
+    // Deep thunderous shockwave + twin lightning strike + heroic brass fifth
+    this._tone({ type: 'sine', startFreq: 98, endFreq: 24, duration: 0.85, gain: 0.7 });
+    this._tone({ type: 'sawtooth', startFreq: 220, endFreq: 440, duration: 0.55, gain: 0.28, delay: 0.02 });
+    this._tone({ type: 'triangle', startFreq: 880, endFreq: 1320, duration: 0.5, gain: 0.22, delay: 0.05 });
+    this._noiseBurst({ duration: 0.68, filterType: 'bandpass', startFreq: 2600, endFreq: 220, q: 0.85, gain: 0.48 });
+  }
+
   /** Adaptive background combat pulse: activates when >= 2 nearby enemies engage. */
   setBattleIntensity(nearbyCount = 0, active = true) {
     const target = !active || nearbyCount < 2 ? 0 : Math.min(1, (nearbyCount - 1) / 4);

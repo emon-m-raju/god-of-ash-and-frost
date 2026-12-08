@@ -15,6 +15,8 @@ const _toEnemy = new THREE.Vector3();
 const _aimTarget = new THREE.Vector3();
 const _desiredCamPos = new THREE.Vector3();
 const _lookAtPt = new THREE.Vector3();
+const _gTmpA = new THREE.Vector3();
+const _gTmpB = new THREE.Vector3();
 
 const ARMORY_STORAGE_KEY = 'god_of_ash_armory_v1';
 const RANK_STORAGE_KEY = 'god_of_ash_rank_v1';
@@ -58,31 +60,34 @@ export class Game {
     this.mode = 'royale'; // royale | horde | boss
     this.upgradeDrawerOpen = false;
 
-    // Three.js Renderer
+    // Three.js Renderer (60 FPS Mobile Anti-Lag Optimized)
+    this.isMobile =
+      /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+      Boolean(window.matchMedia?.('(pointer: coarse)')?.matches) ||
+      window.innerWidth <= 820;
     this.renderer = new THREE.WebGLRenderer({
       canvas: dom.canvas,
-      antialias: true,
-      powerPreference: 'high-performance'
+      antialias: !this.isMobile,
+      powerPreference: 'high-performance',
+      stencil: false
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
-    this.renderer.setSize(window.innerWidth, window.innerHeight);
+    const initParent = dom.canvas?.parentElement;
+    const initW = Math.max(1, initParent?.clientWidth || window.innerWidth);
+    const initH = Math.max(1, initParent?.clientHeight || window.innerHeight);
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.isMobile ? 1.15 : 1.5));
+    this.renderer.setSize(initW, initH, false);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.12;
 
-    // Scene, Sunlit IBL Environment Reflections & Camera
+    // Scene, Sunlit IBL Environment Reflections & Adaptive Camera (Uses strictly 1 Hemi + 1 Sun from BattlegroundWorld)
     this.scene = new THREE.Scene();
     this.scene.environment = buildSunlitEnvTexture(this.renderer);
-    this.camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.12, 260);
-
-    // Character Silhouette Rim Light + Subtle Warm Key Fill
-    this.charRimLight = new THREE.DirectionalLight(0x8be4ff, 1.35);
-    this.charKeyLight = new THREE.DirectionalLight(0xffe7c2, 0.52);
-    this.scene.add(this.charRimLight, this.charRimLight.target, this.charKeyLight, this.charKeyLight.target);
+    this.camera = new THREE.PerspectiveCamera(initW < initH ? 66 : 56, initW / initH, 0.12, 260);
     this.cameraYaw = 0;
     this.cameraPitch = 0.14;
-    this.currentFov = 60;
+    this.currentFov = initW < initH ? 66 : 56;
     this.currentCamDist = 4.35;
     this.currentRightOff = 0.72;
     this.currentCamHeight = 1.82;
@@ -329,12 +334,13 @@ export class Game {
   }
 
   resize() {
-    const w = window.innerWidth;
-    const h = window.innerHeight;
+    const parent = this.dom.canvas?.parentElement;
+    const w = Math.max(1, parent?.clientWidth || window.innerWidth);
+    const h = Math.max(1, parent?.clientHeight || window.innerHeight);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.fastMode ? 1.15 : 1.75));
-    this.renderer.setSize(w, h);
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.fastMode ? 1.0 : this.isMobile ? 1.15 : 1.5));
+    this.renderer.setSize(w, h, false);
   }
 
   setGraphicsFast(fast) {
@@ -360,7 +366,7 @@ export class Game {
           this.world.setShadowResolution(512);
           this.world.setAmbientDensity(0.5);
           this.vfx.setParticleScale(0.6);
-          this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
+          this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.isMobile ? 1.0 : 1.25));
           this.showBanner('⚡ AUTO-SCALED FOR 60 FPS', 'gold');
         } else if (this.perfTier === 1) {
           this.perfTier = 2;
@@ -575,7 +581,7 @@ export class Game {
       const dot = (dx / dist) * camFwdX + (dz / dist) * camFwdZ;
       const anglePenalty = (1 - dot) * 2.8;
 
-      if (dist <= 13.5) {
+      if (dist <= 14.0) {
         const s = dist + anglePenalty;
         if (s < bestMeleeScore) {
           bestMeleeScore = s;
@@ -682,14 +688,22 @@ export class Game {
       this.hitStopTimer = Math.max(this.hitStopTimer, 0.035);
     }
 
-    // Apply Socketed Elemental Weapon Gem effects on unblocked hits
     if (res.outcome !== 'blocked') {
+      this.player.addUltCharge?.(weaponLabel === 'TEMPEST ARC' ? 3 : 10);
+
+      // Void King Phase Transition -> drop 3 Healing Orbs (+60 HP each) automatically!
+      if (enemy.isVoidKing && res.phaseTransitioned) {
+        this.loot.spawnHealOrbs(enemy.position, 3);
+        this.showBanner(`VOID KING PHASE ${res.phaseTransitioned} · 3 HEALTH ORBS (+60 HP) DROPPED!`, 'frost');
+      }
+
+      // Apply Socketed Elemental Weapon Gem effects on unblocked hits
       if (this.player.activeGem === 'frost') {
         enemy.applyChill?.(3.5);
-        this.vfx.spawnBurst(enemy.position.clone().add(new THREE.Vector3(0, 1.3, 0)), 4, 'frost', 4.5);
+        this.vfx.spawnBurst(_gTmpA.set(enemy.position.x, 1.3, enemy.position.z), 4, 'frost', 4.5);
       } else if (this.player.activeGem === 'vampiric' && this.player.isAlive()) {
         this.player.hp = Math.min(this.player.maxHp, this.player.hp + 8);
-        this.vfx.spawnBurst(this.player.position.clone().add(new THREE.Vector3(0, 1.2, 0)), 3, 'crimson', 3.5);
+        this.vfx.spawnBurst(_gTmpA.set(this.player.position.x, 1.2, this.player.position.z), 3, 'crimson', 3.5);
       } else if (this.player.activeGem === 'lightning' && weaponLabel !== 'TEMPEST ARC' && weaponLabel !== 'MAGMA BARREL') {
         let chained = 0;
         for (const other of this.enemies.getAliveEnemies()) {
@@ -698,8 +712,8 @@ export class Game {
           if (d <= 7.5 && chained < 2) {
             chained++;
             this.vfx.spawnLightningArc(
-              enemy.position.clone().add(new THREE.Vector3(0, 1.3, 0)),
-              other.position.clone().add(new THREE.Vector3(0, 1.3, 0))
+              _gTmpA.set(enemy.position.x, 1.3, enemy.position.z),
+              _gTmpB.set(other.position.x, 1.3, other.position.z)
             );
             const arcDmg = Math.max(12, Math.round((res.damageApplied || 40) * 0.42));
             const arcRes = other.takeHit({
@@ -721,7 +735,8 @@ export class Game {
     if (res.outcome === 'killed') {
       this.kills++;
       if (res.isHeadshot) this.headshots++;
-      this.player.healOnKill(25);
+      this.player.healOnKill(35);
+      this.player.addUltCharge?.(16);
 
       // Kill-streak counter
       this.streakCount++;
@@ -738,6 +753,12 @@ export class Game {
       this.pushKillFeed(`YOU eliminated ${enemy.name || 'Raider'}${tag}`, Boolean(res.isHeadshot || isExecute));
 
       if (enemy.isVoidKing) {
+        for (const other of this.enemies.enemies) {
+          if (other !== enemy && other.isAlive()) {
+            other.state = 'dead';
+            other.barEl?.classList?.add('hidden');
+          }
+        }
         this.loot.spawnShards(enemy.position, 14, 150);
         this.audio.setBossDrums(false);
         this.audio.setBattleIntensity(0, false);
@@ -891,10 +912,6 @@ export class Game {
         p.z + Math.cos(a) * 4.1
       );
       this.camera.lookAt(p.x, 1.32, p.z);
-      this.charRimLight.position.set(p.x - Math.sin(a) * 7, 4.5, p.z - Math.cos(a) * 7);
-      this.charRimLight.target.position.set(p.x, 1.2, p.z);
-      this.charKeyLight.position.set(p.x + Math.sin(a + 0.6) * 5, 3.2, p.z + Math.cos(a + 0.6) * 5);
-      this.charKeyLight.target.position.set(p.x, 1.2, p.z);
       this.renderer.render(this.scene, this.camera);
       return;
     }
@@ -913,10 +930,6 @@ export class Game {
       const a = Math.sin(this.elapsed * 0.4) * 0.45;
       this.camera.position.set(d.x - 0.35 + Math.sin(a) * 4.4, 2.35, d.z + Math.cos(a) * 4.6);
       this.camera.lookAt(d.x - 0.35, 1.45, d.z);
-      this.charRimLight.position.set(d.x - Math.sin(a) * 7, 5.2, d.z - Math.cos(a) * 7);
-      this.charRimLight.target.position.set(d.x, 1.4, d.z);
-      this.charKeyLight.position.set(d.x + Math.sin(a + 0.6) * 5, 3.6, d.z + Math.cos(a + 0.6) * 5);
-      this.charKeyLight.target.position.set(d.x, 1.4, d.z);
       this.renderer.render(this.scene, this.camera);
       return;
     }
@@ -1072,7 +1085,7 @@ export class Game {
         const res = enemy.takeHit({
           attackerPos: this.player.position,
           damage: dmg,
-          stagger: isFinalClaw ? 42 : 24,
+          stagger: isFinalClaw ? 55 : 32,
           isHeadshot: isCrit,
           isHeavy: true,
           breaksGuard: true,
@@ -1087,9 +1100,9 @@ export class Game {
         const res = enemy.takeHit({
           attackerPos: this.player.position,
           damage: dmg,
-          stagger: 28,
+          stagger: enemy.isBoss ? 38 : 28,
           isHeadshot: isCrit,
-          isHeavy: false,
+          isHeavy: Boolean(enemy.isBoss),
           knockback: 0.6,
           audio: this.audio
         });
@@ -1145,7 +1158,36 @@ export class Game {
       this.triggerShake(0.32, 0.25);
     }
 
-    // Resolve Melee Hits & Destructible Magma Barrels
+    // Resolve God Slayer Wrath Ultimate (14m shockwave + shatters Shield Crystals & shields!)
+    if (pEvents.ultimateHit) {
+      const uh = pEvents.ultimateHit;
+      this.world.damageBarrelInArea(uh.pos, uh.range, this.vfx, this.enemies.enemies, this.audio, callbacks.onBarrelEnemyHit);
+      for (const e of this.enemies.getAliveEnemies()) {
+        if (e.isVoidKing && e.shieldCrystals?.length) {
+          for (const cr of e.shieldCrystals) {
+            if (cr.alive) e.hitShieldCrystal(cr, 120, this.audio);
+          }
+        }
+        const dist = Math.hypot(e.position.x - uh.pos.x, e.position.z - uh.pos.z);
+        if (dist <= uh.range + (e.radius || 0.6)) {
+          const res = e.takeHit({
+            attackerPos: uh.pos,
+            damage: e.isBoss ? uh.bossDmg : uh.dmg,
+            stagger: 68,
+            isHeadshot: true,
+            isHeavy: true,
+            breaksGuard: true,
+            knockdown: !e.isBoss,
+            knockback: e.isBoss ? 1.0 : 4.2,
+            audio: this.audio
+          });
+          this._handleEnemyHitResult(e, res, 'GOD SLAYER');
+        }
+      }
+      this.triggerShake(0.42, 0.34);
+    }
+
+    // Resolve Melee Hits & Destructible Magma Barrels (+ Cleaver Crystal hits + +5 HP Lifesteal)
     if (pEvents.meleeHit) {
       const mh = pEvents.meleeHit;
       const weaponName = mh.isCounter
@@ -1164,6 +1206,14 @@ export class Game {
       }
 
       for (const e of this.enemies.getAliveEnemies()) {
+        if (e.isVoidKing && e.shieldCrystals?.length) {
+          for (const cr of e.shieldCrystals) {
+            if (cr.alive && Math.hypot(cr.pos.x - this.player.position.x, cr.pos.z - this.player.position.z) <= mh.range + 1.8) {
+              e.hitShieldCrystal(cr, mh.dmg, this.audio);
+              landedHit = true;
+            }
+          }
+        }
         const dx = e.position.x - this.player.position.x;
         const dz = e.position.z - this.player.position.z;
         const dist = Math.hypot(dx, dz);
@@ -1171,6 +1221,7 @@ export class Game {
           const dot = dist > 0.01 ? (dx * mh.fwdX + dz * mh.fwdZ) / dist : 1;
           if (dot >= mh.arcDot) {
             landedHit = true;
+            this.player.applyMeleeLifesteal?.(); // Passive +5 HP Lifesteal per melee hit
             const res = e.takeHit({
               attackerPos: this.player.position,
               damage: mh.dmg,
@@ -1339,7 +1390,9 @@ export class Game {
 
     // Update VFX, Enemy Floating Bars, HUD & Mini-Map Radar
     this.vfx.update(dt, this.camera);
-    this.enemies.updateHudProjections(this.camera, window.innerWidth, window.innerHeight);
+    const viewW = this.dom.canvas?.clientWidth || window.innerWidth;
+    const viewH = this.dom.canvas?.clientHeight || window.innerHeight;
+    this.enemies.updateHudProjections(this.camera, viewW, viewH);
     this._updateHUD(rawDt);
     this._drawMiniMap();
 
@@ -1347,9 +1400,10 @@ export class Game {
   }
 
   _updateTPSCamera(dt, isExecuteZoom) {
-    const isPortrait = window.innerHeight > window.innerWidth;
-    const targetFov = isExecuteZoom ? 48 : isPortrait ? 65 : 60;
-    const targetDist = isExecuteZoom ? 3.2 : isPortrait ? 5.0 : 4.35;
+    const aspect = this.camera.aspect || (window.innerWidth / Math.max(1, window.innerHeight));
+    const portraitBlend = THREE.MathUtils.clamp((1.0 - aspect) * 2.2, 0, 1);
+    const targetFov = isExecuteZoom ? 48 : 56 + portraitBlend * 12;
+    const targetDist = isExecuteZoom ? 3.2 : aspect < 1 ? 5.15 : 4.35;
     const targetRight = isExecuteZoom ? 0.55 : 0.72;
     const targetHeight = (this.player.crouching ? 1.42 : 1.82) + (isExecuteZoom ? -0.1 : 0);
 
@@ -1397,12 +1451,6 @@ export class Game {
       pivotZ - cosY * cosP * 28
     );
     this.camera.lookAt(_lookAtPt);
-
-    // Keep character rim light behind Hero opposite camera for crisp silhouette sculpting
-    this.charRimLight.position.set(p.x - sinY * 8 + cosY * 3, p.y + 5.5, p.z - cosY * 8 - sinY * 3);
-    this.charRimLight.target.position.set(p.x, p.y + 1.1, p.z);
-    this.charKeyLight.position.set(p.x + sinY * 5 + cosY * 4, p.y + 3.6, p.z + cosY * 5 - sinY * 4);
-    this.charKeyLight.target.position.set(p.x, p.y + 1.1, p.z);
   }
 
   _updateHUD(dt) {
@@ -1452,9 +1500,10 @@ export class Game {
     if (this.dom.killsCount) this.dom.killsCount.textContent = String(this.kills);
     if (this.dom.shardsCount) this.dom.shardsCount.textContent = String(this.armory.shards);
 
-    // Active Buff Pills (including War Cry & Socketed Elemental Weapon Gem)
+    // Active Buff Pills (including God Slayer Ultimate, War Cry & Socketed Elemental Weapon Gem)
     if (this.dom.buffBar) {
       const pills = [];
+      if (this.player.ultBuffTimer > 0) pills.push(`<span class="buff-pill ult">⚡ GOD SLAYER ${Math.ceil(this.player.ultBuffTimer)}s</span>`);
       if (this.player.warCryTimer > 0) pills.push(`<span class="buff-pill warcry">⚔ WAR CRY ${Math.ceil(this.player.warCryTimer)}s</span>`);
       if (this.player.activeGem === 'frost') pills.push('<span class="buff-pill gem-frost">❄ FROST GEM</span>');
       else if (this.player.activeGem === 'lightning') pills.push('<span class="buff-pill gem-lightning">⚡ TEMPEST GEM</span>');
@@ -1509,6 +1558,11 @@ export class Game {
       const cd = this.player.warCryCooldown;
       this.dom.warCryCd.classList.toggle('hidden', cd <= 0.05);
       if (cd > 0.05) this.dom.warCryCd.textContent = Math.ceil(cd).toString();
+    }
+    const ultReady = (this.player.ultCharge || 0) >= (this.player.maxUltCharge || 100);
+    this.dom.controls.btnUltimate?.classList.toggle('ready', ultReady);
+    if (this.dom.ultPct) {
+      this.dom.ultPct.textContent = `${Math.floor(this.player.ultCharge || 0)}%`;
     }
     this.dom.controls.btnExecute?.classList.toggle('ready', Boolean(this.executeTarget));
 
@@ -1611,7 +1665,7 @@ export class Game {
         ctx.fillStyle = l.type === 'gem_frost' ? '#3ee8ff' : l.type === 'gem_lightning' ? '#a882ff' : '#ff3658';
         ctx.fillRect(lx - 2.0, ly - 2.0, 4, 4);
       } else {
-        ctx.fillStyle = l.type === 'medkit' ? '#49f28a' : l.type === 'upgrade' ? '#ff9933' : '#ffe066';
+        ctx.fillStyle = l.type === 'medkit' || l.type === 'heal_orb' ? '#49f28a' : l.type === 'upgrade' ? '#ff9933' : '#ffe066';
         ctx.fillRect(lx - 1.5, ly - 1.5, 3, 3);
       }
     }
