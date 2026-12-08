@@ -55,6 +55,18 @@ export class LootManager {
     this.ringGeo = new THREE.RingGeometry(0.62, 0.84, 20);
     this.ringGeo.rotateX(-Math.PI / 2);
     this.beamGeo = new THREE.CylinderGeometry(0.06, 0.18, 2.2, 8, 1, true);
+
+    // Gold/Ember Shards (auto-magnetize to Hero for Live Armory Upgrades)
+    this.shards = [];
+    this.shardGeo = new THREE.OctahedronGeometry(0.19, 0);
+    this.shardMat = new THREE.MeshBasicMaterial({ color: 0xffd24a });
+    this.shardGlowGeo = new THREE.OctahedronGeometry(0.27, 0);
+    this.shardGlowMat = new THREE.MeshBasicMaterial({
+      color: 0xff7b1c,
+      transparent: true,
+      opacity: 0.38,
+      depthWrite: false
+    });
   }
 
   clear() {
@@ -62,6 +74,10 @@ export class LootManager {
       this.scene.remove(item.root);
     }
     this.items = [];
+    for (const s of this.shards) {
+      this.scene.remove(s.mesh);
+    }
+    this.shards = [];
   }
 
   spawnInitialLoot(spawnPoints) {
@@ -159,7 +175,37 @@ export class LootManager {
     });
   }
 
-  update(dt, elapsed, player, audio, onLootToast) {
+  spawnShards(pos, count = 5, totalValue = 25) {
+    const n = Math.max(1, count);
+    const baseVal = Math.floor(totalValue / n);
+    let rem = totalValue - baseVal * n;
+    for (let i = 0; i < n; i++) {
+      const value = baseVal + (rem > 0 ? 1 : 0);
+      if (rem > 0) rem--;
+      const grp = new THREE.Group();
+      grp.add(new THREE.Mesh(this.shardGeo, this.shardMat));
+      grp.add(new THREE.Mesh(this.shardGlowGeo, this.shardGlowMat));
+      grp.position.set(pos.x, 0.7, pos.z);
+      this.scene.add(grp);
+
+      const ang = (i / n) * Math.PI * 2 + Math.random() * 0.7;
+      const spd = 2.4 + Math.random() * 2.6;
+      this.shards.push({
+        mesh: grp,
+        pos: grp.position,
+        vx: Math.cos(ang) * spd,
+        vy: 3.6 + Math.random() * 2.4,
+        vz: Math.sin(ang) * spd,
+        age: 0,
+        value
+      });
+    }
+  }
+
+  update(dt, elapsed, player, audio, callbacks) {
+    const onLootToast = typeof callbacks === 'function' ? callbacks : callbacks?.onLootToast;
+    const onShardPickup = typeof callbacks === 'function' ? null : callbacks?.onShardPickup;
+
     for (let i = this.items.length - 1; i >= 0; i--) {
       const item = this.items[i];
       item.crateGroup.rotation.y += dt * 1.45;
@@ -174,6 +220,48 @@ export class LootManager {
           this.scene.remove(item.root);
           this.items.splice(i, 1);
         }
+      }
+    }
+
+    // Update Gold/Ember Shards (pop + auto-magnetize to Hero)
+    const tx = player.position.x;
+    const ty = player.position.y + 1.05;
+    const tz = player.position.z;
+    for (let i = this.shards.length - 1; i >= 0; i--) {
+      const s = this.shards[i];
+      s.age += dt;
+      s.mesh.rotation.y += dt * 5.5;
+
+      const dx = tx - s.pos.x;
+      const dy = ty - s.pos.y;
+      const dz = tz - s.pos.z;
+      const dist = Math.hypot(dx, dy, dz) || 0.001;
+
+      if (!player.isAlive() || s.age < 0.22 || (dist > 26 && s.age < 0.75)) {
+        s.vy -= 16 * dt;
+        s.pos.x += s.vx * dt;
+        s.pos.y += s.vy * dt;
+        s.pos.z += s.vz * dt;
+        if (s.pos.y < 0.28) {
+          s.pos.y = 0.28;
+          s.vy = Math.abs(s.vy) * 0.35;
+        }
+        const damp = Math.max(0, 1 - dt * 3.2);
+        s.vx *= damp;
+        s.vz *= damp;
+      } else {
+        const spd = Math.min(32, 14 + s.age * 22);
+        s.pos.x += (dx / dist) * spd * dt;
+        s.pos.y += (dy / dist) * spd * dt;
+        s.pos.z += (dz / dist) * spd * dt;
+      }
+
+      if (player.isAlive() && dist < 1.05) {
+        audio?.playEmberPickup?.();
+        this.vfx.spawnBurst(s.pos.clone(), 3, 'gold', 3.5, 6);
+        onShardPickup?.(s.value);
+        this.scene.remove(s.mesh);
+        this.shards.splice(i, 1);
       }
     }
   }

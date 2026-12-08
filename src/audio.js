@@ -507,5 +507,20 @@ export class SoundEngine {
     this._tone({ type: 'square', startFreq: 380, endFreq: 240, duration: 0.07, gain: 0.12 });
     this._tone({ type: 'triangle', startFreq: 760, endFreq: 980, duration: 0.09, gain: 0.16, delay: 0.14 });
   }
+
+  playPantherPounce() {
+    if (!this._ready()) return;
+    // Spectral panther roar + cyan runic dash surge
+    this._tone({ type: 'sawtooth', startFreq: 280, endFreq: 95, duration: 0.44, gain: 0.28, attack: 0.01 });
+    this._tone({ type: 'triangle', startFreq: 620, endFreq: 1180, duration: 0.36, gain: 0.22, delay: 0.04 });
+    this._noiseBurst({ duration: 0.38, filterType: 'bandpass', startFreq: 1800, endFreq: 420, q: 1.4, gain: 0.34 });
+  }
+
+  playKillStreak(tier = 2) {
+    if (!this._ready()) return;
+    const base = 440 * Math.pow(1.06, Math.min(6, tier));
+    this._tone({ type: 'triangle', startFreq: base, endFreq: base * 1.25, duration: 0.28, gain: 0.2 });
+    this._tone({ type: 'sine', startFreq: base * 1.5, endFreq: base * 1.5, duration: 0.34, gain: 0.16, delay: 0.06 });
+  }
 }
 

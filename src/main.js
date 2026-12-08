@@ -8,8 +8,12 @@ const dom = {
   enemyBars: $('enemy-bars'),
   hud: $('hud'),
   minimapCanvas: $('minimap-canvas'),
+  waveCount: $('wave-count'),
   aliveCount: $('alive-count'),
   killsCount: $('kills-count'),
+  shardsCount: $('shards-count'),
+  upgradeBtn: $('btn-upgrade'),
+  upgradeBadge: $('upgrade-badge'),
   gfxBtn: $('btn-gfx'),
   settingsBtn: $('btn-settings'),
 
@@ -17,6 +21,7 @@ const dom = {
   hitMarker: $('hit-marker'),
   killFeed: $('kill-feed'),
   centerBanner: $('center-banner'),
+  streakBanner: $('streak-banner'),
   zoneWarning: $('zone-warning'),
   damageVignette: $('damage-vignette'),
 
@@ -29,13 +34,27 @@ const dom = {
   armorFill: $('armor-fill'),
   armorTag: $('armor-tag'),
   medkitCount: $('medkit-count'),
-  medkitChannel: $('medkit-channel'),
-  medkitFill: $('medkit-fill'),
 
   slot1Ammo: $('slot-1-ammo'),
   slot2Sub: $('slot-2-sub'),
   slot3Sub: $('slot-3-sub'),
-  btnReloadLabel: $('btn-reload-label'),
+  heavyCd: $('heavy-cd'),
+  pounceCd: $('pounce-cd'),
+
+  upgradeDrawer: $('upgrade-drawer'),
+  drawerShards: $('drawer-shards'),
+  upgDamageBtn: $('upg-damage'),
+  upgDamageLv: $('upg-damage-lv'),
+  upgDamageCost: $('upg-damage-cost'),
+  upgVitalityBtn: $('upg-vitality'),
+  upgVitalityLv: $('upg-vitality-lv'),
+  upgVitalityCost: $('upg-vitality-cost'),
+  upgPounceBtn: $('upg-pounce'),
+  upgPounceLv: $('upg-pounce-lv'),
+  upgPounceCost: $('upg-pounce-cost'),
+  upgCritBtn: $('upg-crit'),
+  upgCritLv: $('upg-crit-lv'),
+  upgCritCost: $('upg-crit-cost'),
 
   titleOverlay: $('title-overlay'),
   pauseOverlay: $('pause-overlay'),
@@ -54,13 +73,12 @@ const dom = {
     joystickZone: $('touch-joystick'),
     joystickKnob: $('joystick-knob'),
     sprintLockTag: $('sprint-lock-tag'),
-    btnFire: $('btn-fire'),
-    btnFireLeft: $('btn-fire-left'),
-    btnAim: $('btn-aim'),
-    btnJump: $('btn-jump'),
-    btnCrouch: $('btn-crouch'),
+    btnAttack: $('btn-attack'),
+    btnHeavy: $('btn-heavy'),
+    btnPounce: $('btn-pounce'),
+    btnQuickShot: $('btn-quickshot'),
     btnDodge: $('btn-dodge'),
-    btnReload: $('btn-reload'),
+    btnExecute: $('btn-execute'),
     btnMedkit: $('btn-medkit'),
     slot1: $('slot-1'),
     slot2: $('slot-2'),
@@ -83,7 +101,15 @@ skinButtons.forEach((btn) => {
   });
 });
 
-// Top-Right Quick Controls: GFX & Settings
+// Top-Right Quick Controls: Upgrade Armory, GFX & Settings
+dom.upgradeBtn?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  game.toggleUpgradeDrawer();
+});
+$('btn-close-upgrade')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  game.toggleUpgradeDrawer(false);
+});
 dom.gfxBtn?.addEventListener('click', (e) => {
   e.stopPropagation();
   game.setGraphicsFast(!game.fastMode);
@@ -92,6 +118,12 @@ dom.settingsBtn?.addEventListener('click', (e) => {
   e.stopPropagation();
   game.togglePause(true);
 });
+
+// Live Armory Upgrade Cards
+dom.upgDamageBtn?.addEventListener('click', () => game.buyArmoryUpgrade('damage'));
+dom.upgVitalityBtn?.addEventListener('click', () => game.buyArmoryUpgrade('vitality'));
+dom.upgPounceBtn?.addEventListener('click', () => game.buyArmoryUpgrade('pounce'));
+dom.upgCritBtn?.addEventListener('click', () => game.buyArmoryUpgrade('crit'));
 
 // Pause / Settings Modal Buttons
 $('btn-resume')?.addEventListener('click', () => game.togglePause(false));

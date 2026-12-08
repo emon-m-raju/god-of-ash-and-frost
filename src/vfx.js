@@ -20,6 +20,8 @@ export class VFXManager {
       electric: new THREE.MeshBasicMaterial({ color: 0x9cf9ff }),
       amethyst: new THREE.MeshBasicMaterial({ color: 0xc96bff }),
       crimson: new THREE.MeshBasicMaterial({ color: 0xff4242 }),
+      cyan: new THREE.MeshBasicMaterial({ color: 0x28f5ff }),
+      shadow: new THREE.MeshBasicMaterial({ color: 0x6d28d9 }),
       dust: new THREE.MeshBasicMaterial({ color: 0x9aa2b2 })
     };
 
@@ -74,7 +76,7 @@ export class VFXManager {
     // Pooled curved energy slash arcs (centered around -Y so +90deg X tilt faces -Z forward)
     this.slashes = [];
     const slashGeo = new THREE.RingGeometry(1.15, 1.95, 16, 1, -Math.PI / 2 - Math.PI * 0.42, Math.PI * 0.84);
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 12; i++) {
       const mat = new THREE.MeshBasicMaterial({
         color: 0x80ecff,
         transparent: true,

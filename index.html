@@ -22,21 +22,23 @@
     <div id="callout-layer" class="overlay-layer"></div>
     <div id="damage-vignette" class="damage-vignette"></div>
 
-    <!-- Active Match HUD (Free Fire / PUBG Clean Layout) -->
+    <!-- Active Match HUD -->
     <div id="hud" class="hud hidden">
-      <!-- Top-Left: 76px Circular Mini-Map Radar + Alive/Kills -->
+      <!-- Top-Left: Mini-Map Radar + Wave / Foes / Kills / Shards -->
       <div class="hud-top-left">
         <div class="minimap-wrap">
           <canvas id="minimap-canvas" width="152" height="152"></canvas>
           <span class="compass-n">N</span>
         </div>
         <div class="match-stats">
-          <div class="stat-pill"><span class="stat-label">ALIVE</span><strong id="alive-count">21</strong></div>
+          <div class="stat-pill wave"><span class="stat-label">WAVE</span><strong id="wave-count">1/5</strong></div>
+          <div class="stat-pill"><span class="stat-label">FOES</span><strong id="alive-count">6</strong></div>
           <div class="stat-pill kills"><span class="stat-label">KILLS</span><strong id="kills-count">0</strong></div>
+          <div class="stat-pill shards"><span class="stat-label">SHARDS</span><strong id="shards-count">0</strong></div>
         </div>
       </div>
 
-      <!-- Top-Center: Final Circle Void King Boss Bar + Banners + Kill Feed -->
+      <!-- Top-Center: Boss Bar, Zone Warning, Wave/Streak Banners & Kill Feed -->
       <div class="hud-top-center">
         <div id="boss-hud" class="boss-hud hidden">
           <div id="boss-name" class="boss-name">THE VOID KING</div>
@@ -44,13 +46,17 @@
         </div>
         <div id="zone-warning" class="zone-warning hidden">⚠ OUTSIDE SAFE ZONE — MOVE INSIDE THE RING!</div>
         <div id="center-banner" class="center-banner"></div>
+        <div id="streak-banner" class="streak-banner"></div>
         <div id="kill-feed" class="kill-feed"></div>
       </div>
 
-      <!-- Top-Right: ONLY Settings & GFX Toggle -->
+      <!-- Top-Right: Upgrade Armory, GFX & Settings -->
       <div class="hud-top-right">
+        <button id="btn-upgrade" class="top-chip upgrade-chip" type="button">
+          ⚡ UPGRADE <span id="upgrade-badge" class="upgrade-badge hidden">!</span>
+        </button>
         <button id="btn-gfx" class="top-chip" type="button">GFX: HIGH</button>
-        <button id="btn-settings" class="top-chip" type="button">⚙ SETTINGS</button>
+        <button id="btn-settings" class="top-chip" type="button">⚙</button>
       </div>
 
       <!-- Center Dynamic Crosshair & Hit-Marker -->
@@ -66,9 +72,8 @@
         <span class="hm-2"></span>
       </div>
 
-      <!-- Bottom-Left: Virtual Thumbstick + Auto-Sprint + Secondary Left Fire -->
+      <!-- Bottom-Left: Virtual Thumbstick + Auto-Sprint -->
       <div class="hud-bottom-left">
-        <button id="btn-fire-left" class="fire-btn-left" type="button" aria-label="Left Fire">FIRE</button>
         <div id="touch-joystick" class="joystick-zone">
           <div id="sprint-lock-tag" class="sprint-lock-tag">⚡ SPRINT</div>
           <div class="joystick-ring">
@@ -77,61 +82,122 @@
         </div>
       </div>
 
-      <!-- Bottom-Center: Armor, HP, Medkit & 3 Weapon Slot Cards -->
+      <!-- Bottom-Center: Instant Medkit, Armor, HP & 3 Weapon Slot Cards -->
       <div class="hud-bottom-center">
-        <div id="medkit-channel" class="medkit-channel hidden">
-          <span>HEALING...</span>
-          <div class="medkit-track"><div id="medkit-fill" class="medkit-fill"></div></div>
-        </div>
-
         <div class="vitals-row">
-          <button id="btn-medkit" class="medkit-btn" type="button" title="Use Medkit [H]">
+          <button id="btn-medkit" class="medkit-btn" type="button" title="Instant +120 HP Medkit [H / 3]">
             <span class="med-cross">+</span>
-            <span id="medkit-count" class="med-num">2</span>
+            <span class="med-tag">120</span>
+            <span id="medkit-count" class="med-num">3</span>
           </button>
 
           <div class="bars-col">
             <div class="armor-bar-wrap">
-              <div id="armor-fill" class="armor-fill lv0"></div>
-              <span id="armor-tag" class="armor-tag">NO VEST</span>
+              <div id="armor-fill" class="armor-fill lv2"></div>
+              <span id="armor-tag" class="armor-tag">SHIELD 100 / 100</span>
             </div>
             <div class="hp-bar-wrap">
               <div id="hp-fill" class="hp-fill"></div>
-              <span id="hp-text" class="hp-text">200 / 200</span>
+              <span id="hp-text" class="hp-text">350 / 350</span>
             </div>
           </div>
         </div>
 
         <div class="weapon-slots">
           <button id="slot-1" class="weapon-card active" type="button">
-            <span class="slot-key">1</span>
-            <span class="slot-name">CROSSBOW</span>
-            <span id="slot-1-ammo" class="slot-sub">24 / 120</span>
+            <span class="slot-key">Z</span>
+            <span class="slot-name">CLEAVER</span>
+            <span id="slot-1-ammo" class="slot-sub">4-HIT + SHOT</span>
           </button>
           <button id="slot-2" class="weapon-card" type="button">
-            <span class="slot-key">2</span>
+            <span class="slot-key">X</span>
             <span class="slot-name">LEVIATHAN</span>
-            <span id="slot-2-sub" class="slot-sub">LV.1 READY</span>
+            <span id="slot-2-sub" class="slot-sub">LV.1 AXE</span>
           </button>
           <button id="slot-3" class="weapon-card" type="button">
-            <span class="slot-key">3</span>
+            <span class="slot-key">C</span>
             <span class="slot-name">BLADES</span>
-            <span id="slot-3-sub" class="slot-sub">LV.1 4-HIT</span>
+            <span id="slot-3-sub" class="slot-sub">LV.1 DUAL</span>
           </button>
         </div>
       </div>
 
-      <!-- Bottom-Right: Free Fire / PUBG Tactile Action Arc -->
+      <!-- Bottom-Right: Ultra-Easy Auto-Target Fight Cluster -->
       <div class="hud-bottom-right">
-        <div class="action-arc">
-          <button id="btn-aim" class="act-btn act-aim" type="button">AIM</button>
-          <button id="btn-jump" class="act-btn act-jump" type="button">JUMP</button>
-          <button id="btn-crouch" class="act-btn act-crouch" type="button">SLIDE</button>
-          <button id="btn-dodge" class="act-btn act-dodge" type="button">ROLL</button>
-          <button id="btn-reload" class="act-btn act-reload" type="button">
-            <span id="btn-reload-label">RELOAD</span>
+        <div class="fight-cluster">
+          <button id="btn-execute" class="act-execute hidden" type="button">
+            <span>⚡ EXECUTE</span>
+            <small>E</small>
           </button>
-          <button id="btn-fire" class="act-btn act-fire" type="button">FIRE</button>
+
+          <button id="btn-pounce" class="act-btn act-pounce" type="button" title="Shadow Pounce [Q / 1]">
+            <span class="btn-main">POUNCE</span>
+            <span class="btn-key">Q / 1</span>
+            <span id="pounce-cd" class="btn-cd hidden">7.0</span>
+          </button>
+
+          <button id="btn-quickshot" class="act-btn act-quickshot" type="button" title="Quick Shot [R / 2]">
+            <span class="btn-main">SHOT</span>
+            <span class="btn-key">R / 2</span>
+          </button>
+
+          <button id="btn-heavy" class="act-btn act-heavy" type="button" title="Heavy Cleave [RMB / F]">
+            <span class="btn-main">HEAVY</span>
+            <span class="btn-key">F / RMB</span>
+            <span id="heavy-cd" class="btn-cd hidden">1.4</span>
+          </button>
+
+          <button id="btn-dodge" class="act-btn act-dodge" type="button" title="Acrobatic Flip [Space]">
+            <span class="btn-main">FLIP</span>
+            <span class="btn-key">SPACE</span>
+          </button>
+
+          <button id="btn-attack" class="act-btn act-attack" type="button" title="Auto-Target Combo [LMB / J]">
+            <span class="btn-main">ATTACK</span>
+            <span class="btn-key">LMB / J</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Live In-Match Upgrade Armory Drawer -->
+      <div id="upgrade-drawer" class="upgrade-drawer hidden">
+        <div class="upgrade-panel">
+          <div class="upgrade-header">
+            <div>
+              <h3>RUNIC ARMORY</h3>
+              <span class="upgrade-sub">Auto-saved across battles · Spend Gold Shards anytime</span>
+            </div>
+            <div class="upgrade-header-right">
+              <div class="drawer-shard-pill">✦ <strong id="drawer-shards">0</strong> SHARDS</div>
+              <button id="btn-close-upgrade" class="close-drawer-btn" type="button">✕</button>
+            </div>
+          </div>
+
+          <div class="upgrade-grid">
+            <button id="upg-damage" class="upgrade-card" type="button">
+              <div class="upg-top"><span class="upg-title">CLEAVER &amp; SKILL DMG</span><span id="upg-damage-lv" class="upg-lv">LV.0</span></div>
+              <div class="upg-desc">+15% All Weapon &amp; Skill Damage</div>
+              <div class="upg-cost">✦ <span id="upg-damage-cost">30</span> SHARDS</div>
+            </button>
+
+            <button id="upg-vitality" class="upgrade-card" type="button">
+              <div class="upg-top"><span class="upg-title">MAX HEALTH &amp; ARMOR</span><span id="upg-vitality-lv" class="upg-lv">LV.0</span></div>
+              <div class="upg-desc">+40 Max HP &amp; +20 Armor Shield</div>
+              <div class="upg-cost">✦ <span id="upg-vitality-cost">30</span> SHARDS</div>
+            </button>
+
+            <button id="upg-pounce" class="upgrade-card" type="button">
+              <div class="upg-top"><span class="upg-title">SHADOW POUNCE</span><span id="upg-pounce-lv" class="upg-lv">LV.0</span></div>
+              <div class="upg-desc">-0.65s Cooldown &amp; +15% Panther Maul</div>
+              <div class="upg-cost">✦ <span id="upg-pounce-cost">35</span> SHARDS</div>
+            </button>
+
+            <button id="upg-crit" class="upgrade-card" type="button">
+              <div class="upg-top"><span class="upg-title">CRITICAL EDGE</span><span id="upg-crit-lv" class="upg-lv">LV.0</span></div>
+              <div class="upg-desc">+6% Critical Hit Chance (1.85x DMG)</div>
+              <div class="upg-cost">✦ <span id="upg-crit-cost">35</span> SHARDS</div>
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -139,23 +205,23 @@
     <!-- Title Screen Overlay -->
     <div id="title-overlay" class="modal-overlay">
       <div class="title-card">
-        <div class="title-eyebrow">OPEN BATTLEGROUND · TPS ACTION ROYALE</div>
+        <div class="title-eyebrow">OPEN BATTLEGROUND · SMART AUTO-TARGET ACTION</div>
         <h1 class="title-logo">GOD OF ASH &amp; FROST</h1>
         <p class="title-desc">
-          Drop onto the sunlit island. Loot Armor &amp; Medkits, outshoot Raiders with your Spirit Crossbow, cleave with the Leviathan Axe &amp; Twin Blades, and face the Void King in the Final Circle.
+          Wield the Runic Cleaver, unleash the Spectral Panther, shatter Shield Guardians with Heavy Cleave, collect Gold Shards for live Armory Upgrades, and overthrow the Void King across 5 intense waves.
         </p>
 
         <div class="skin-picker">
-          <button class="skin-chip active" data-skin="spartan" type="button">ASHEN SPARTAN</button>
-          <button class="skin-chip" data-skin="valkyrie" type="button">VALKYRIE GOLD</button>
-          <button class="skin-chip" data-skin="obsidian" type="button">OBSIDIAN DRAGON</button>
+          <button class="skin-chip active" data-skin="spartan" type="button">RUNIC HUNTRESS</button>
+          <button class="skin-chip" data-skin="valkyrie" type="button">VALKYRIE CYAN</button>
+          <button class="skin-chip" data-skin="obsidian" type="button">OBSIDIAN CRIMSON</button>
         </div>
 
         <button id="btn-start-match" class="primary-btn" type="button">DROP INTO BATTLE</button>
 
         <div class="controls-hint">
-          <span><b>PC:</b> WASD · Shift Sprint · Space Jump · C Slide · LMB Fire · RMB Scope · R Reload/Axe · 1-3 Weapons · H Medkit</span>
-          <span><b>MOBILE:</b> Left Thumb Move (Push Up = Auto-Sprint) · Right Thumb Aim &amp; Action Buttons</span>
+          <span><b>PC / LAPTOP:</b> WASD Move · LMB/J Attack · RMB/F Heavy Cleave · Q/1 Panther Pounce · R/2 Quick Shot · Space Flip · E Execute · H/3 Medkit · U Armory</span>
+          <span><b>MOBILE:</b> Left Thumb Move (Up = Sprint) · Right Thumb Camera Drag &amp; Large Auto-Target Fight Buttons</span>
         </div>
       </div>
     </div>
@@ -171,7 +237,7 @@
         <div class="setting-row">
           <span>Warrior Skin</span>
           <div class="skin-picker compact">
-            <button class="skin-chip active" data-skin="spartan" type="button">SPARTAN</button>
+            <button class="skin-chip active" data-skin="spartan" type="button">HUNTRESS</button>
             <button class="skin-chip" data-skin="valkyrie" type="button">VALKYRIE</button>
             <button class="skin-chip" data-skin="obsidian" type="button">OBSIDIAN</button>
           </div>

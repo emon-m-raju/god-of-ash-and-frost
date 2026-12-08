@@ -1,11 +1,11 @@
 /**
- * Authentic Free Fire / PUBG Hybrid Controls:
- *  - PC / Laptop: WASD, Shift (Sprint), Space (Jump), C (Crouch/Slide), Alt/Q (Dodge),
- *    LMB (Fire/Attack), RMB (ADS Aim Zoom), R (Reload / Axe Throw), H/E (Medkit), 1/2/3 (Weapon Slots),
- *    Mouse Pointer Lock + Click-Drag fallback.
- *  - Mobile Multi-Touch: Independent touch.identifier tracking so Left Thumb steers Virtual Joystick
- *    (with Auto-Sprint Lock when pushed upward) while Right Thumb simultaneously rotates the camera
- *    OR presses Fire, Aim, Jump, Crouch, Dodge, Reload/Throw, Medkit, and Weapon Slots with zero bleed.
+ * Ultra-Easy Smart Hybrid Controls (Mobile Touch + PC/Laptop Mouse & Keyboard):
+ *  - PC / Laptop:
+ *    WASD / Arrows Move · Shift Sprint · LMB / J Auto-Target Attack · RMB / F Heavy Cleave ·
+ *    Q / 1 Shadow Pounce · R / 2 Quick Shot · Space Dodge Flip · E Execute · H / 3 Medkit ·
+ *    Z / X / C / Tab Switch Weapons · U / B Upgrade Armory · Mouse Drag Camera Look
+ *  - Mobile Multi-Touch:
+ *    Left Thumb Virtual Joystick (Push Up = Auto-Sprint) · Right Thumb Camera Drag & Large Auto-Target Buttons
  */
 export class Controls {
   constructor(canvas, ui = {}) {
@@ -18,13 +18,11 @@ export class Controls {
     this.sprint = false;
     this.autoSprint = false;
 
-    this.fireHeld = false;
-    this.aimHeld = false;
-    this.mobileAimToggle = false;
+    this.attackHeld = false;
+    this.quickShotHeld = false;
 
     this.lookDeltaX = 0;
     this.lookDeltaY = 0;
-    this.pointerLocked = false;
     this.draggingMouse = false;
     this.lastMouseX = 0;
     this.lastMouseY = 0;
@@ -41,12 +39,15 @@ export class Controls {
     this.lastCamTouchY = 0;
 
     this.actions = {
-      jump: false,
-      crouch: false,
+      attackTap: false,
+      heavy: false,
+      pounce: false,
+      quickShotTap: false,
       dodge: false,
-      reloadOrThrow: false,
+      execute: false,
       medkit: false,
-      slot: 0, // 1, 2, or 3
+      slot: 0, // 1, 2, 3, or -1 (cycle)
+      toggleUpgrade: false,
       pause: false
     };
 
@@ -63,29 +64,41 @@ export class Controls {
 
   _bindKeyboard() {
     window.addEventListener('keydown', (e) => {
-      if (e.repeat && ['Space', 'KeyC', 'AltLeft', 'AltRight', 'KeyQ', 'KeyR', 'KeyH', 'KeyE', 'Digit1', 'Digit2', 'Digit3', 'Escape'].includes(e.code)) {
-        return;
-      }
+      const noRepeat = [
+        'Space', 'KeyJ', 'KeyF', 'KeyQ', 'KeyR', 'KeyE', 'KeyH',
+        'Digit1', 'Digit2', 'Digit3', 'KeyZ', 'KeyX', 'KeyC',
+        'Tab', 'KeyU', 'KeyB', 'Escape'
+      ];
+      if (e.repeat && noRepeat.includes(e.code)) return;
       this.keys.add(e.code);
 
-      if (e.code === 'Space') {
+      if (e.code === 'KeyJ') {
+        this.actions.attackTap = true;
+      } else if (e.code === 'KeyF') {
+        this.actions.heavy = true;
+      } else if (e.code === 'KeyQ' || e.code === 'Digit1') {
         e.preventDefault();
-        this.actions.jump = true;
-      } else if (e.code === 'KeyC' || e.code === 'ControlLeft') {
-        this.actions.crouch = true;
-      } else if (e.code === 'AltLeft' || e.code === 'AltRight' || e.code === 'KeyQ') {
+        this.actions.pounce = true;
+      } else if (e.code === 'KeyR' || e.code === 'Digit2') {
+        this.actions.quickShotTap = true;
+      } else if (e.code === 'Space' || e.code === 'AltLeft' || e.code === 'AltRight') {
         e.preventDefault();
         this.actions.dodge = true;
-      } else if (e.code === 'KeyR') {
-        this.actions.reloadOrThrow = true;
-      } else if (e.code === 'KeyH' || e.code === 'KeyE') {
+      } else if (e.code === 'KeyE') {
+        this.actions.execute = true;
+      } else if (e.code === 'KeyH' || e.code === 'Digit3') {
         this.actions.medkit = true;
-      } else if (e.code === 'Digit1') {
+      } else if (e.code === 'KeyZ') {
         this.actions.slot = 1;
-      } else if (e.code === 'Digit2') {
+      } else if (e.code === 'KeyX') {
         this.actions.slot = 2;
-      } else if (e.code === 'Digit3') {
+      } else if (e.code === 'KeyC') {
         this.actions.slot = 3;
+      } else if (e.code === 'Tab') {
+        e.preventDefault();
+        this.actions.slot = -1;
+      } else if (e.code === 'KeyU' || e.code === 'KeyB') {
+        this.actions.toggleUpgrade = true;
       } else if (e.code === 'Escape') {
         this.actions.pause = true;
       }
@@ -97,57 +110,50 @@ export class Controls {
 
     window.addEventListener('blur', () => {
       this.keys.clear();
-      this.fireHeld = false;
-      this.aimHeld = false;
+      this.attackHeld = false;
+      this.quickShotHeld = false;
       this.draggingMouse = false;
     });
   }
 
   _bindMouse() {
-    document.addEventListener('pointerlockchange', () => {
-      this.pointerLocked = document.pointerLockElement === this.canvas;
-    });
-
     this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
     this.canvas.addEventListener('mousedown', (e) => {
       if (e.button === 0) {
-        this.fireHeld = true;
-        if (!this.pointerLocked && this.canvas.requestPointerLock) {
-          try {
-            const p = this.canvas.requestPointerLock();
-            if (p && typeof p.catch === 'function') p.catch(() => {});
-          } catch {
-            // Pointer lock may be unavailable or blocked; click-drag fallback handles look
-          }
-        }
+        this.attackHeld = true;
+        this.actions.attackTap = true;
         this.draggingMouse = true;
         this.lastMouseX = e.clientX;
         this.lastMouseY = e.clientY;
       } else if (e.button === 2) {
-        this.aimHeld = true;
+        this.actions.heavy = true;
+        this.draggingMouse = true;
+        this.lastMouseX = e.clientX;
+        this.lastMouseY = e.clientY;
+      } else if (e.button === 1) {
+        this.draggingMouse = true;
+        this.lastMouseX = e.clientX;
+        this.lastMouseY = e.clientY;
       }
     });
 
     window.addEventListener('mouseup', (e) => {
       if (e.button === 0) {
-        this.fireHeld = false;
+        this.attackHeld = false;
+      }
+      if (e.button === 0 || e.button === 1 || e.button === 2) {
         this.draggingMouse = false;
-      } else if (e.button === 2) {
-        this.aimHeld = false;
       }
     });
 
     window.addEventListener('mousemove', (e) => {
-      if (this.pointerLocked) {
-        this.lookDeltaX += e.movementX * 0.0024 * this.sensitivity;
-        this.lookDeltaY += e.movementY * 0.0021 * this.sensitivity;
-      } else if (this.draggingMouse) {
+      if (this.draggingMouse) {
         const dx = e.clientX - this.lastMouseX;
         const dy = e.clientY - this.lastMouseY;
         this.lastMouseX = e.clientX;
         this.lastMouseY = e.clientY;
-        this.lookDeltaX += dx * 0.0042 * this.sensitivity;
+        this.lookDeltaX += dx * 0.0044 * this.sensitivity;
         this.lookDeltaY += dy * 0.0036 * this.sensitivity;
       }
     });
@@ -216,8 +222,7 @@ export class Controls {
         this.autoSprint = false;
       } else {
         this.joyX = kx / maxR;
-        this.joyY = -ky / maxR; // Up = +1 forward
-        // Free Fire / PUBG Auto-Sprint when pushing thumbstick fully forward!
+        this.joyY = -ky / maxR;
         this.autoSprint = this.joyY > 0.84;
       }
       if (sprintTag) {
@@ -306,30 +311,32 @@ export class Controls {
   }
 
   _bindButtons() {
-    // Primary Right-Side Fire & Left-Side Secondary Fire
     this._bindHoldButton(
-      this.ui.btnFire,
-      () => { this.fireHeld = true; },
-      () => { this.fireHeld = false; }
-    );
-    this._bindHoldButton(
-      this.ui.btnFireLeft,
-      () => { this.fireHeld = true; },
-      () => { this.fireHeld = false; }
-    );
-
-    // ADS Scope Toggle on Mobile / Click
-    this._bindTapButton(this.ui.btnAim, () => {
-      this.mobileAimToggle = !this.mobileAimToggle;
-      if (this.ui.btnAim) {
-        this.ui.btnAim.classList.toggle('active', this.mobileAimToggle);
+      this.ui.btnAttack,
+      () => {
+        this.attackHeld = true;
+        this.actions.attackTap = true;
+      },
+      () => {
+        this.attackHeld = false;
       }
-    });
+    );
 
-    this._bindTapButton(this.ui.btnJump, () => { this.actions.jump = true; });
-    this._bindTapButton(this.ui.btnCrouch, () => { this.actions.crouch = true; });
+    this._bindHoldButton(
+      this.ui.btnQuickShot,
+      () => {
+        this.quickShotHeld = true;
+        this.actions.quickShotTap = true;
+      },
+      () => {
+        this.quickShotHeld = false;
+      }
+    );
+
+    this._bindTapButton(this.ui.btnHeavy, () => { this.actions.heavy = true; });
+    this._bindTapButton(this.ui.btnPounce, () => { this.actions.pounce = true; });
     this._bindTapButton(this.ui.btnDodge, () => { this.actions.dodge = true; });
-    this._bindTapButton(this.ui.btnReload, () => { this.actions.reloadOrThrow = true; });
+    this._bindTapButton(this.ui.btnExecute, () => { this.actions.execute = true; });
     this._bindTapButton(this.ui.btnMedkit, () => { this.actions.medkit = true; });
 
     this._bindTapButton(this.ui.slot1, () => { this.actions.slot = 1; });
@@ -362,35 +369,39 @@ export class Controls {
       moveX: this.moveX,
       moveY: this.moveY,
       sprint: this.sprint,
-      fireHeld: this.fireHeld,
-      aimHeld: this.aimHeld || this.mobileAimToggle,
-      lookDeltaX: this.lookDeltaX,
-      lookDeltaY: this.lookDeltaY,
-      jump: this.actions.jump,
-      crouch: this.actions.crouch,
+      attack: this.attackHeld || this.actions.attackTap || this.keys.has('KeyJ'),
+      heavy: this.actions.heavy,
+      pounce: this.actions.pounce,
+      quickShot: this.quickShotHeld || this.actions.quickShotTap || this.keys.has('KeyR') || this.keys.has('Digit2'),
       dodge: this.actions.dodge,
-      reloadOrThrow: this.actions.reloadOrThrow,
+      execute: this.actions.execute,
       medkit: this.actions.medkit,
       slot: this.actions.slot,
-      pause: this.actions.pause
+      toggleUpgrade: this.actions.toggleUpgrade,
+      pause: this.actions.pause,
+      lookDeltaX: this.lookDeltaX,
+      lookDeltaY: this.lookDeltaY
     };
 
     // Consume one-shot events & look deltas
     this.lookDeltaX = 0;
     this.lookDeltaY = 0;
-    this.actions.jump = false;
-    this.actions.crouch = false;
+    this.actions.attackTap = false;
+    this.actions.heavy = false;
+    this.actions.pounce = false;
+    this.actions.quickShotTap = false;
     this.actions.dodge = false;
-    this.actions.reloadOrThrow = false;
+    this.actions.execute = false;
     this.actions.medkit = false;
     this.actions.slot = 0;
+    this.actions.toggleUpgrade = false;
     this.actions.pause = false;
 
     return out;
   }
 
   clearAimToggle() {
-    this.mobileAimToggle = false;
-    if (this.ui.btnAim) this.ui.btnAim.classList.remove('active');
+    this.attackHeld = false;
+    this.quickShotHeld = false;
   }
 }

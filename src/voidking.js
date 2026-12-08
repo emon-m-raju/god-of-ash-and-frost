@@ -272,6 +272,10 @@ export class VoidKingBoss {
     return this.state === 'stunned' && this.hp > 0;
   }
 
+  isExecuteReady() {
+    return this.isAlive() && (this.hp <= this.maxHp * 0.18 || (this.phase === 3 && this.state === 'stunned' && this.hp <= this.maxHp * 0.3));
+  }
+
   isWindingUp() {
     return this.state === 'windup_combo' || this.state === 'windup_volley' || this.state === 'windup_meteor';
   }
