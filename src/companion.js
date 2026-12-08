@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getPantherFurMaps, getEyeTexture } from './textures.js';
 
 function shortestAngleDiff(current, target) {
   let diff = (target - current) % (Math.PI * 2);
@@ -41,74 +42,237 @@ export class ShadowPantherCompanion {
   }
 
   _buildMesh() {
-    const shadowMat = new THREE.MeshBasicMaterial({
-      color: 0x3b187a,
-      transparent: true,
-      opacity: 0.72
+    const furMaps = getPantherFurMaps();
+    const furMat = new THREE.MeshStandardMaterial({
+      color: 0x1a152a,
+      map: furMaps.map,
+      bumpMap: furMaps.bumpMap,
+      bumpScale: 0.025,
+      roughness: 0.48,
+      metalness: 0.16,
+      emissive: new THREE.Color(0x0c2c44),
+      emissiveIntensity: 0.28
     });
-    const cyanShellMat = new THREE.MeshBasicMaterial({
+    const innerEarMat = new THREE.MeshStandardMaterial({
+      color: 0x261d34,
+      roughness: 0.7
+    });
+    const noseMat = new THREE.MeshStandardMaterial({
+      color: 0x120f18,
+      roughness: 0.32,
+      metalness: 0.1
+    });
+    const clawMat = new THREE.MeshStandardMaterial({
+      color: 0x9ef9ff,
+      emissive: new THREE.Color(0x28f5ff),
+      emissiveIntensity: 0.55,
+      roughness: 0.2
+    });
+    const auraShellMat = new THREE.MeshBasicMaterial({
       color: 0x28f5ff,
       transparent: true,
-      opacity: 0.74,
+      opacity: 0.16,
       blending: THREE.AdditiveBlending,
       depthWrite: false
     });
-    const eyeMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    const eyeBallMat = new THREE.MeshBasicMaterial({ map: getEyeTexture(0x28f5ff) });
+    const corneaMat = new THREE.MeshPhysicalMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.25,
+      roughness: 0.04,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.04
+    });
 
-    // Sleek feline body
-    const body = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.4, 1.18), shadowMat);
-    body.position.set(0, 0.64, 0);
-    this.visual.add(body);
+    const castObj = (o) => {
+      o.castShadow = true;
+      o.receiveShadow = true;
+      return o;
+    };
 
-    const shell = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.49, 1.28), cyanShellMat);
-    shell.position.set(0, 0.64, 0);
-    this.visual.add(shell);
+    // Main arched spine container for supple breathing & leap arching
+    this.spineGroup = new THREE.Group();
+    this.spineGroup.position.set(0, 0.64, 0);
+    this.visual.add(this.spineGroup);
 
-    const chest = new THREE.Mesh(new THREE.DodecahedronGeometry(0.29, 0), cyanShellMat);
-    chest.scale.set(0.95, 0.95, 1.1);
-    chest.position.set(0, 0.68, -0.4);
-    this.visual.add(chest);
-
-    // Head + Pointed Ears + Glowing Eyes
-    const head = new THREE.Mesh(new THREE.DodecahedronGeometry(0.23, 0), shadowMat);
-    head.scale.set(0.95, 0.85, 1.22);
-    head.position.set(0, 0.82, -0.72);
-    this.visual.add(head);
-
-    const headGlow = new THREE.Mesh(new THREE.DodecahedronGeometry(0.26, 0), cyanShellMat);
-    headGlow.scale.set(0.95, 0.85, 1.22);
-    headGlow.position.set(0, 0.82, -0.72);
-    this.visual.add(headGlow);
-
-    for (const side of [-1, 1]) {
-      const ear = new THREE.Mesh(new THREE.ConeGeometry(0.065, 0.19, 4), cyanShellMat);
-      ear.position.set(side * 0.12, 1.02, -0.66);
-      ear.rotation.z = side * -0.22;
-      this.visual.add(ear);
-
-      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.032, 6, 6), eyeMat);
-      eye.position.set(side * 0.095, 0.85, -0.92);
-      this.visual.add(eye);
-    }
-
-    this.legs = [];
-    const legOffsets = [
-      [-0.18, 0.42, -0.44],
-      [0.18, 0.42, -0.44],
-      [-0.18, 0.42, 0.42],
-      [0.18, 0.42, 0.42]
+    // Anatomical Feline Body via LatheGeometry rotated forward along -Z
+    const bodyPts = [
+      new THREE.Vector2(0.001, -0.58), // Tail base / rump
+      new THREE.Vector2(0.145, -0.52),
+      new THREE.Vector2(0.205, -0.34), // Muscular haunches
+      new THREE.Vector2(0.155, -0.04), // Lithe narrow waist
+      new THREE.Vector2(0.225, 0.28),  // Deep muscular ribcage
+      new THREE.Vector2(0.215, 0.46),  // Broad shoulders
+      new THREE.Vector2(0.135, 0.56),  // Neck base
+      new THREE.Vector2(0.001, 0.58)
     ];
-    for (const [lx, ly, lz] of legOffsets) {
-      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.46, 0.13), cyanShellMat);
-      leg.position.set(lx, ly, lz);
-      this.visual.add(leg);
-      this.legs.push(leg);
+    const bodyGeo = new THREE.LatheGeometry(bodyPts, 18);
+    bodyGeo.rotateX(-Math.PI / 2); // Map +Y axis forward toward -Z!
+
+    const body = castObj(new THREE.Mesh(bodyGeo, furMat));
+    body.scale.set(0.92, 1.04, 1.05);
+    this.spineGroup.add(body);
+
+    const auraBody = new THREE.Mesh(bodyGeo, auraShellMat);
+    auraBody.scale.set(1.02, 1.12, 1.09);
+    this.spineGroup.add(auraBody);
+
+    // Muscular sculpted shoulder & haunch masses
+    for (const s of [-1, 1]) {
+      const shoulder = castObj(new THREE.Mesh(new THREE.SphereGeometry(0.14, 12, 10), furMat));
+      shoulder.scale.set(0.82, 1.15, 1.08);
+      shoulder.position.set(s * 0.14, 0.01, -0.36);
+      this.spineGroup.add(shoulder);
+
+      const haunch = castObj(new THREE.Mesh(new THREE.SphereGeometry(0.135, 12, 10), furMat));
+      haunch.scale.set(0.82, 1.18, 1.12);
+      haunch.position.set(s * 0.13, 0.02, 0.36);
+      this.spineGroup.add(haunch);
     }
 
-    this.tail = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.075, 0.72), cyanShellMat);
-    this.tail.position.set(0, 0.78, 0.86);
-    this.tail.rotation.x = 0.44;
-    this.visual.add(this.tail);
+    // Neck & Sculpted Feline Predator Head
+    this.headGroup = new THREE.Group();
+    this.headGroup.position.set(0, 0.18, -0.58);
+    this.spineGroup.add(this.headGroup);
+
+    const neck = castObj(new THREE.Mesh(new THREE.CylinderGeometry(0.108, 0.145, 0.26, 12), furMat));
+    neck.rotation.x = 0.65;
+    neck.position.set(0, -0.07, 0.08);
+    this.headGroup.add(neck);
+
+    const skull = castObj(new THREE.Mesh(new THREE.SphereGeometry(0.165, 14, 12), furMat));
+    skull.scale.set(0.96, 0.86, 1.15);
+    skull.position.set(0, 0.02, -0.04);
+    this.headGroup.add(skull);
+
+    const muzzle = castObj(new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.108, 0.17, 12), furMat));
+    muzzle.rotation.x = Math.PI / 2;
+    muzzle.scale.set(1.0, 1.0, 0.78);
+    muzzle.position.set(0, -0.025, -0.21);
+    this.headGroup.add(muzzle);
+
+    const lowerJaw = castObj(new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.088, 0.15, 10), furMat));
+    lowerJaw.rotation.x = Math.PI / 2;
+    lowerJaw.scale.set(0.92, 1.0, 0.55);
+    lowerJaw.position.set(0, -0.075, -0.19);
+    this.headGroup.add(lowerJaw);
+
+    const nosePad = new THREE.Mesh(new THREE.DodecahedronGeometry(0.028, 0), noseMat);
+    nosePad.scale.set(1.2, 0.78, 0.8);
+    nosePad.position.set(0, -0.005, -0.295);
+    this.headGroup.add(nosePad);
+
+    // Pointed Ears + Fangs + Multi-Layer Glowing Cyan Eyes
+    const fangMat = new THREE.MeshStandardMaterial({ color: 0xf4f4f0, roughness: 0.3 });
+    for (const side of [-1, 1]) {
+      const ear = castObj(new THREE.Mesh(new THREE.ConeGeometry(0.056, 0.145, 6), furMat));
+      ear.position.set(side * 0.105, 0.17, -0.01);
+      ear.rotation.z = side * -0.24;
+      ear.rotation.x = 0.15;
+      this.headGroup.add(ear);
+
+      const earIn = new THREE.Mesh(new THREE.ConeGeometry(0.032, 0.09, 5), innerEarMat);
+      earIn.position.set(side * 0.105, 0.16, -0.022);
+      earIn.rotation.z = side * -0.24;
+      earIn.rotation.x = 0.15;
+      this.headGroup.add(earIn);
+
+      const eyeSocket = new THREE.Mesh(
+        new THREE.SphereGeometry(0.028, 8, 8),
+        new THREE.MeshBasicMaterial({ color: 0x090810 })
+      );
+      eyeSocket.position.set(side * 0.076, 0.045, -0.168);
+      this.headGroup.add(eyeSocket);
+
+      const eyeBall = new THREE.Mesh(new THREE.SphereGeometry(0.026, 10, 10), eyeBallMat);
+      eyeBall.position.set(side * 0.076, 0.045, -0.174);
+      eyeBall.rotation.y = -Math.PI / 2;
+      this.headGroup.add(eyeBall);
+
+      const cornea = new THREE.Mesh(new THREE.SphereGeometry(0.0275, 10, 10), corneaMat);
+      cornea.position.copy(eyeBall.position);
+      this.headGroup.add(cornea);
+
+      const fang = new THREE.Mesh(new THREE.ConeGeometry(0.012, 0.045, 5), fangMat);
+      fang.rotation.x = Math.PI;
+      fang.position.set(side * 0.044, -0.062, -0.255);
+      this.headGroup.add(fang);
+    }
+
+    // 4 Articulated 2-Joint Feline Limbs + Padded Paws & Claws
+    const makePantherLegGeo = (rTop, rBot, len) => {
+      const pts = [
+        new THREE.Vector2(0.001, 0),
+        new THREE.Vector2(rTop, 0.05 * len),
+        new THREE.Vector2(rTop * 0.85, 0.55 * len),
+        new THREE.Vector2(rBot, len)
+      ];
+      const g = new THREE.LatheGeometry(pts, 10);
+      g.translate(0, -len, 0);
+      return g;
+    };
+    const upperLegGeo = makePantherLegGeo(0.075, 0.052, 0.28);
+    const lowerLegGeo = makePantherLegGeo(0.050, 0.036, 0.27);
+
+    this.limbs = [];
+    const legOffsets = [
+      [-0.16, 0.56, -0.38, -0.25], // Front Left
+      [0.16, 0.56, -0.38, -0.25],  // Front Right
+      [-0.15, 0.58, 0.36, 0.25],   // Back Left
+      [0.15, 0.58, 0.36, 0.25]     // Back Right
+    ];
+    for (const [lx, ly, lz, restUpper] of legOffsets) {
+      const hip = new THREE.Group();
+      hip.position.set(lx, ly, lz);
+      this.visual.add(hip);
+      hip.add(castObj(new THREE.Mesh(upperLegGeo, furMat)));
+
+      const knee = new THREE.Group();
+      knee.position.set(0, -0.26, 0);
+      hip.add(knee);
+      knee.add(castObj(new THREE.Mesh(lowerLegGeo, furMat)));
+
+      const paw = castObj(new THREE.Mesh(new THREE.SphereGeometry(0.058, 10, 8), furMat));
+      paw.scale.set(0.95, 0.52, 1.35);
+      paw.position.set(0, -0.27, -0.03);
+      knee.add(paw);
+
+      for (const cx of [-0.022, 0, 0.022]) {
+        const claw = new THREE.Mesh(new THREE.ConeGeometry(0.008, 0.038, 4), clawMat);
+        claw.rotation.x = -Math.PI * 0.42;
+        claw.position.set(cx, -0.275, -0.095);
+        knee.add(claw);
+      }
+
+      this.limbs.push({ hip, knee, restUpper });
+    }
+
+    // Chained 4-Segment S-Curve Feline Tail
+    this.tailSegs = [];
+    let parentTail = this.spineGroup;
+    for (let i = 0; i < 4; i++) {
+      const seg = new THREE.Group();
+      if (i === 0) seg.position.set(0, 0.06, 0.54);
+      else seg.position.set(0, 0, 0.21);
+      parentTail.add(seg);
+
+      const rStart = 0.052 - i * 0.009;
+      const rEnd = Math.max(0.015, rStart - 0.009);
+      const tMesh = castObj(new THREE.Mesh(new THREE.CylinderGeometry(rEnd, rStart, 0.23, 8), furMat));
+      tMesh.rotation.x = Math.PI / 2;
+      tMesh.position.z = 0.11;
+      seg.add(tMesh);
+
+      if (i === 3) {
+        const tipAura = new THREE.Mesh(new THREE.SphereGeometry(0.026, 6, 6), auraShellMat);
+        tipAura.position.z = 0.22;
+        seg.add(tipAura);
+      }
+
+      this.tailSegs.push(seg);
+      parentTail = seg;
+    }
   }
 
   reset(heroPos) {
@@ -291,15 +455,50 @@ export class ShadowPantherCompanion {
     world?.resolveObstacles?.(this.root.position, 0.42);
     this.root.rotation.y = this.yaw;
 
-    // Trot & tail animation
+    // Quadruped trot, spine arch, head stabilization & S-curve tail animation
     const moving = this.state !== 'follow' || player.isMoving;
-    this.walkPhase += dt * (moving ? 15 : 4.5);
-    const stride = moving ? Math.sin(this.walkPhase) * 0.58 : Math.sin(this.walkPhase) * 0.08;
-    this.legs[0].rotation.x = stride;
-    this.legs[1].rotation.x = stride * 0.85;
-    this.legs[2].rotation.x = -stride;
-    this.legs[3].rotation.x = -stride * 0.85;
-    this.tail.rotation.y = Math.sin(elapsed * 5.2) * 0.34;
+    const isLeaping = this.state === 'frenzy_leap' || this.state === 'auto_leap';
+    this.walkPhase += dt * (isLeaping ? 18 : moving ? 15 : 4.2);
+
+    const stride = moving ? Math.sin(this.walkPhase) * 0.56 : Math.sin(this.walkPhase) * 0.06;
+    const kneeFlex = moving ? Math.max(0, -Math.cos(this.walkPhase)) * 0.48 + 0.16 : 0.22;
+    const kneeFlexR = moving ? Math.max(0, Math.cos(this.walkPhase)) * 0.48 + 0.16 : 0.22;
+
+    if (isLeaping) {
+      this.limbs[0].hip.rotation.x = 0.65;
+      this.limbs[1].hip.rotation.x = 0.65;
+      this.limbs[2].hip.rotation.x = -0.68;
+      this.limbs[3].hip.rotation.x = -0.68;
+      this.limbs[0].knee.rotation.x = -0.45;
+      this.limbs[1].knee.rotation.x = -0.45;
+      this.limbs[2].knee.rotation.x = 0.35;
+      this.limbs[3].knee.rotation.x = 0.35;
+    } else {
+      this.limbs[0].hip.rotation.x = stride + this.limbs[0].restUpper;
+      this.limbs[1].hip.rotation.x = stride * 0.82 + this.limbs[1].restUpper;
+      this.limbs[2].hip.rotation.x = -stride + this.limbs[2].restUpper;
+      this.limbs[3].hip.rotation.x = -stride * 0.82 + this.limbs[3].restUpper;
+      this.limbs[0].knee.rotation.x = -kneeFlex;
+      this.limbs[1].knee.rotation.x = -kneeFlex;
+      this.limbs[2].knee.rotation.x = kneeFlexR * 0.65;
+      this.limbs[3].knee.rotation.x = kneeFlexR * 0.65;
+    }
+
+    const spineBreath = Math.sin(elapsed * 2.8);
+    if (this.spineGroup) {
+      this.spineGroup.position.y = 0.64 + (moving ? Math.abs(Math.cos(this.walkPhase)) * 0.045 : spineBreath * 0.012);
+      this.spineGroup.rotation.x = isLeaping ? 0.12 : moving ? Math.cos(this.walkPhase) * 0.06 : 0;
+    }
+    if (this.headGroup) {
+      this.headGroup.rotation.x = -0.06 + (moving ? -Math.cos(this.walkPhase) * 0.05 : spineBreath * 0.03);
+      this.headGroup.rotation.y = Math.sin(elapsed * 1.4) * 0.08;
+    }
+    if (this.tailSegs) {
+      for (let i = 0; i < this.tailSegs.length; i++) {
+        this.tailSegs[i].rotation.y = Math.sin(elapsed * (moving ? 6.5 : 3.8) - i * 0.82) * (0.22 + i * 0.05);
+        this.tailSegs[i].rotation.x = -0.18 + Math.cos(elapsed * 3.2 - i * 0.6) * 0.12;
+      }
+    }
 
     return hitStop;
   }

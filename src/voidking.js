@@ -1,6 +1,15 @@
 import * as THREE from 'three';
 import { ISLAND_RADIUS } from './world.js';
 import { createRim } from './rim.js';
+import {
+  getSkinMaps,
+  getMetalMaps,
+  getLeatherMaps,
+  getFabricMaps,
+  getFurMaps,
+  getObsidianMaps,
+  getEyeTexture
+} from './textures.js';
 
 function shortestAngleDiff(current, target) {
   let diff = (target - current) % (Math.PI * 2);
@@ -138,92 +147,382 @@ export class VoidKingBoss {
 
   _buildModel() {
     this.visual.scale.setScalar(2.05);
+    this.bossClock = 0;
 
-    this.armorMat = new THREE.MeshStandardMaterial({ color: 0x161222, roughness: 0.42, metalness: 0.78 });
-    const voidGlowMat = new THREE.MeshBasicMaterial({ color: 0xc84dff });
-    const trimMat = new THREE.MeshStandardMaterial({ color: 0x7b52a8, roughness: 0.34, metalness: 0.85 });
-    const skinMat = new THREE.MeshStandardMaterial({ color: 0xc4b9b0, roughness: 0.65 });
-    const beardMat = new THREE.MeshStandardMaterial({ color: 0x3b3634, roughness: 0.9 }); // Older grey-streaked beard
-    const scarMat = new THREE.MeshBasicMaterial({ color: 0x9c1c28 });
+    const skinMaps = getSkinMaps();
+    const metalMaps = getMetalMaps();
+    const leatherMaps = getLeatherMaps();
+    const fabricMaps = getFabricMaps();
+    const furMaps = getFurMaps();
+    const obsidianMaps = getObsidianMaps();
 
+    this.armorMat = new THREE.MeshStandardMaterial({
+      color: 0x1b1629,
+      map: obsidianMaps.map,
+      bumpMap: obsidianMaps.bumpMap,
+      bumpScale: 0.032,
+      roughnessMap: obsidianMaps.roughnessMap,
+      roughness: 0.34,
+      metalness: 0.84
+    });
+    const steelTrimMat = new THREE.MeshStandardMaterial({
+      color: 0x6f5b96,
+      map: metalMaps.map,
+      bumpMap: metalMaps.bumpMap,
+      bumpScale: 0.02,
+      roughnessMap: metalMaps.roughnessMap,
+      roughness: 0.28,
+      metalness: 0.88
+    });
+    const leatherMat = new THREE.MeshStandardMaterial({
+      color: 0x261d28,
+      map: leatherMaps.map,
+      bumpMap: leatherMaps.bumpMap,
+      bumpScale: 0.024,
+      roughnessMap: leatherMaps.roughnessMap,
+      roughness: 0.68,
+      metalness: 0.1
+    });
+    const furMat = new THREE.MeshStandardMaterial({
+      color: 0x2b2530,
+      map: furMaps.map,
+      bumpMap: furMaps.bumpMap,
+      bumpScale: 0.038,
+      roughness: 0.92
+    });
+    const cloakMat = new THREE.MeshStandardMaterial({
+      color: 0x210d32,
+      map: fabricMaps.map,
+      bumpMap: fabricMaps.bumpMap,
+      bumpScale: 0.022,
+      roughness: 0.86,
+      side: THREE.DoubleSide
+    });
+    const voidGlowMat = new THREE.MeshStandardMaterial({
+      color: 0xc84dff,
+      emissive: new THREE.Color(0xc84dff),
+      emissiveIntensity: 1.4,
+      roughness: 0.2
+    });
+    const skinMat = new THREE.MeshStandardMaterial({
+      color: 0xcab6a8,
+      map: skinMaps.map,
+      bumpMap: skinMaps.bumpMap,
+      bumpScale: 0.015,
+      roughnessMap: skinMaps.roughnessMap,
+      roughness: 0.58,
+      metalness: 0.03
+    });
+    const beardMat = new THREE.MeshStandardMaterial({
+      color: 0x4b4644,
+      map: furMaps.map,
+      bumpMap: furMaps.bumpMap,
+      bumpScale: 0.03,
+      roughness: 0.88
+    });
+    const scarMat = new THREE.MeshStandardMaterial({ color: 0x8d1b28, roughness: 0.52 });
+
+    const eyeBallMat = new THREE.MeshBasicMaterial({ map: getEyeTexture(0xd980ff) });
+    const corneaMat = new THREE.MeshPhysicalMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.24,
+      roughness: 0.04,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.04
+    });
+
+    const castObj = (o) => {
+      o.castShadow = true;
+      o.receiveShadow = true;
+      return o;
+    };
+
+    const makeLimbGeo = (rTop, rMid, rBot, len) => {
+      const pts = [
+        new THREE.Vector2(0.001, 0),
+        new THREE.Vector2(rTop, 0.02 * len),
+        new THREE.Vector2(rTop * 1.08, 0.3 * len),
+        new THREE.Vector2(rMid, 0.56 * len),
+        new THREE.Vector2(rBot * 1.02, 0.86 * len),
+        new THREE.Vector2(rBot, len)
+      ];
+      const g = new THREE.LatheGeometry(pts, 14);
+      g.translate(0, -len, 0);
+      return g;
+    };
+
+    // ========================================================
+    // TORSO: Etched Obsidian Warlord Plate + Fur Mantle + Tattered Cloak
+    // ========================================================
     this.torso = new THREE.Group();
     this.torso.position.y = 1.06;
     this.visual.add(this.torso);
 
-    const chest = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.27, 0.8, 12), this.armorMat);
+    const torsoPts = [
+      new THREE.Vector2(0.001, -0.38),
+      new THREE.Vector2(0.26, -0.35),
+      new THREE.Vector2(0.23, -0.10),
+      new THREE.Vector2(0.32, 0.14),
+      new THREE.Vector2(0.36, 0.30),
+      new THREE.Vector2(0.18, 0.40),
+      new THREE.Vector2(0.11, 0.49),
+      new THREE.Vector2(0.001, 0.51)
+    ];
+    const chest = castObj(new THREE.Mesh(new THREE.LatheGeometry(torsoPts, 20), this.armorMat));
     chest.scale.set(1.12, 1, 0.76);
-    chest.castShadow = true;
     this.torso.add(chest);
 
-    const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.16, 0), voidGlowMat);
-    core.position.set(0, 0.14, -0.26);
+    // Beveled pectoral trim & Amethyst Reactor Core
+    const coreFrame = castObj(new THREE.Mesh(new THREE.TorusGeometry(0.145, 0.028, 8, 16), steelTrimMat));
+    coreFrame.position.set(0, 0.15, -0.255);
+    this.torso.add(coreFrame);
+
+    const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.12, 1), voidGlowMat);
+    core.position.set(0, 0.15, -0.26);
     this.torso.add(core);
 
-    // Void Sovereign Mantle / Cape
-    const cape = new THREE.Mesh(
-      new THREE.BoxGeometry(0.62, 1.15, 0.05),
-      new THREE.MeshStandardMaterial({ color: 0x261038, roughness: 0.75 })
-    );
-    cape.position.set(0, -0.1, 0.28);
-    cape.rotation.x = -0.14;
+    // Royal Fur Sovereign Collar
+    const furCollarPts = [
+      new THREE.Vector2(0.20, 0.34),
+      new THREE.Vector2(0.33, 0.37),
+      new THREE.Vector2(0.30, 0.44),
+      new THREE.Vector2(0.16, 0.41)
+    ];
+    const furCollar = castObj(new THREE.Mesh(new THREE.LatheGeometry(furCollarPts, 20), furMat));
+    furCollar.scale.set(1.15, 1, 0.88);
+    this.torso.add(furCollar);
+
+    // Leather & Obsidian Belt + Waist Tassets
+    const belt = castObj(new THREE.Mesh(new THREE.CylinderGeometry(0.275, 0.285, 0.13, 18), leatherMat));
+    belt.scale.set(1.12, 1, 0.78);
+    belt.position.y = -0.17;
+    this.torso.add(belt);
+
+    const beltGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.06, 0), voidGlowMat);
+    beltGem.position.set(0, -0.17, -0.225);
+    this.torso.add(beltGem);
+
+    const tassShape = new THREE.Shape();
+    tassShape.moveTo(-0.11, 0);
+    tassShape.lineTo(0.11, 0);
+    tassShape.lineTo(0.075, -0.34);
+    tassShape.lineTo(0, -0.42);
+    tassShape.lineTo(-0.075, -0.34);
+    tassShape.closePath();
+    const tassGeo = new THREE.ExtrudeGeometry(tassShape, { depth: 0.022, bevelEnabled: true, bevelThickness: 0.008, bevelSize: 0.008, bevelSegments: 2 });
+    for (const [tx, tz, ry] of [
+      [-0.25, -0.02, -Math.PI / 2],
+      [0.25, -0.02, Math.PI / 2],
+      [0, -0.22, 0]
+    ]) {
+      const t = castObj(new THREE.Mesh(tassGeo, this.armorMat));
+      t.position.set(tx, -0.22, tz);
+      t.rotation.y = ry;
+      t.rotation.x = 0.12;
+      this.torso.add(t);
+    }
+
+    // Layered Spiked Pauldrons
+    for (const s of [-1, 1]) {
+      const pg = new THREE.Group();
+      pg.position.set(s * 0.42, 0.27, 0);
+      this.torso.add(pg);
+
+      const shell = castObj(
+        new THREE.Mesh(new THREE.SphereGeometry(0.21, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.56), this.armorMat)
+      );
+      shell.rotation.z = s * -0.45;
+      shell.scale.set(1.15, 0.9, 1.05);
+      pg.add(shell);
+
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(0.195, 0.018, 6, 16, Math.PI), steelTrimMat);
+      rim.rotation.z = s * -0.45;
+      rim.rotation.y = Math.PI / 2;
+      rim.position.y = -0.02;
+      pg.add(rim);
+
+      for (const ang of [-0.25, -0.68]) {
+        const sp = castObj(new THREE.Mesh(new THREE.ConeGeometry(0.044, 0.26, 7), steelTrimMat));
+        sp.position.set(s * (0.06 - ang * 0.14), 0.16, 0);
+        sp.rotation.z = s * ang;
+        pg.add(sp);
+      }
+    }
+
+    // Flowing Tattered Sovereign Cloak (dynamic multi-vertex animation in update)
+    this.cloakGeo = new THREE.PlaneGeometry(1.12, 1.48, 8, 12);
+    const cPos = this.cloakGeo.attributes.position;
+    this.cloakBasePos = new Float32Array(cPos.array.length);
+    for (let i = 0; i < cPos.count; i++) {
+      const vx = cPos.getX(i);
+      const vy = cPos.getY(i);
+      const normY = (0.74 - vy) / 1.48; // 0 top .. 1 hem
+      cPos.setX(i, vx * (0.58 + normY * 0.52));
+      // Sculpt jagged tattered bottom hem
+      if (normY > 0.88) {
+        cPos.setY(i, vy - Math.abs(Math.sin(vx * 9.5)) * 0.14);
+      }
+      cPos.setZ(i, 0.04 * normY * normY);
+    }
+    this.cloakGeo.computeVertexNormals();
+    this.cloakBasePos.set(cPos.array);
+
+    const cape = castObj(new THREE.Mesh(this.cloakGeo, cloakMat));
+    cape.position.set(0, -0.30, 0.25);
+    cape.rotation.x = 0.16;
     this.torso.add(cape);
 
-    // Sculpted Head: Hero's Older Scarred Face hidden underneath detachable Dark Mask!
+    // ========================================================
+    // SCULPTED HEAD: Hero's Older Scarred Likeness beneath Detachable Mask
+    // ========================================================
     this.headGroup = new THREE.Group();
-    this.headGroup.position.set(0, 0.6, 0);
+    this.headGroup.position.set(0, 0.62, 0);
     this.torso.add(this.headGroup);
 
-    const cranium = new THREE.Mesh(new THREE.SphereGeometry(0.17, 12, 10), skinMat);
-    cranium.scale.set(0.95, 1.12, 1.02);
+    const cranium = castObj(new THREE.Mesh(new THREE.SphereGeometry(0.155, 18, 14), skinMat));
+    cranium.scale.set(0.92, 1.08, 1.0);
     this.headGroup.add(cranium);
 
-    const beard = new THREE.Mesh(new THREE.ConeGeometry(0.135, 0.24, 8), beardMat);
-    beard.rotation.x = Math.PI + 0.14;
-    beard.position.set(0, -0.15, -0.09);
-    this.headGroup.add(beard);
+    const jaw = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.078, 0.13, 12), skinMat);
+    jaw.position.set(0, -0.085, -0.025);
+    this.headGroup.add(jaw);
 
-    const scar = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.21, 0.02), scarMat);
-    scar.position.set(-0.06, 0.04, -0.155);
+    const nose = new THREE.Mesh(new THREE.ConeGeometry(0.022, 0.062, 6), skinMat);
+    nose.rotation.x = -Math.PI * 0.38;
+    nose.position.set(0, -0.005, -0.155);
+    this.headGroup.add(nose);
+
+    const browRidge = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.026, 0.05), skinMat);
+    browRidge.position.set(0, 0.042, -0.128);
+    this.headGroup.add(browRidge);
+
+    // Layered weathered grey-dark hair locks & rugged bearded chin/cheeks
+    const hairCrown = castObj(new THREE.Mesh(new THREE.SphereGeometry(0.16, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.5), beardMat));
+    hairCrown.position.set(0, 0.02, 0.015);
+    this.headGroup.add(hairCrown);
+
+    const beardCore = castObj(new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.21, 10), beardMat));
+    beardCore.rotation.x = Math.PI + 0.12;
+    beardCore.position.set(0, -0.145, -0.065);
+    this.headGroup.add(beardCore);
+
+    const mustache = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.028, 0.05), beardMat);
+    mustache.position.set(0, -0.068, -0.13);
+    this.headGroup.add(mustache);
+
+    // Deep Crimson Facial Scar across left eye & cheek
+    const scar = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.19, 0.02), scarMat);
+    scar.position.set(-0.052, 0.015, -0.148);
     scar.rotation.z = -0.16;
     this.headGroup.add(scar);
 
-    const eyeMat = new THREE.MeshBasicMaterial({ color: 0xd980ff });
+    // Realistic Multi-layered Amethyst-Glow Eyes
     for (const side of [-1, 1]) {
-      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.024, 6, 6), eyeMat);
-      eye.position.set(side * 0.06, 0.03, -0.152);
-      this.headGroup.add(eye);
+      const socket = new THREE.Mesh(
+        new THREE.SphereGeometry(0.025, 10, 8),
+        new THREE.MeshBasicMaterial({ color: 0x160a14 })
+      );
+      socket.position.set(side * 0.048, 0.024, -0.124);
+      this.headGroup.add(socket);
+
+      const eyeBall = new THREE.Mesh(new THREE.SphereGeometry(0.022, 12, 10), eyeBallMat);
+      eyeBall.position.set(side * 0.048, 0.024, -0.130);
+      eyeBall.rotation.y = -Math.PI / 2;
+      this.headGroup.add(eyeBall);
+
+      const cornea = new THREE.Mesh(new THREE.SphereGeometry(0.0235, 12, 10), corneaMat);
+      cornea.position.copy(eyeBall.position);
+      this.headGroup.add(cornea);
     }
 
-    // Detachable Dark Iron Sovereign Mask + Jagged Void Crown (shatters in Ending Act 1!)
+    // Detachable Sculpted Obsidian Sovereign Mask + Jagged Void Crown (shatters in Ending Act 1)
     this.maskGroup = new THREE.Group();
-    const maskPlate = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.28, 0.14), this.armorMat);
-    maskPlate.position.set(0, 0.0, -0.13);
+    const maskShape = new THREE.Shape();
+    maskShape.moveTo(0, 0.14);
+    maskShape.lineTo(0.14, 0.08);
+    maskShape.lineTo(0.12, -0.08);
+    maskShape.lineTo(0, -0.15);
+    maskShape.lineTo(-0.12, -0.08);
+    maskShape.lineTo(-0.14, 0.08);
+    maskShape.closePath();
+    const maskGeo = new THREE.ExtrudeGeometry(maskShape, { depth: 0.045, bevelEnabled: true, bevelThickness: 0.015, bevelSize: 0.012, bevelSegments: 2 });
+    const maskPlate = castObj(new THREE.Mesh(maskGeo, this.armorMat));
+    maskPlate.position.set(0, 0.01, -0.185);
     this.maskGroup.add(maskPlate);
+
+    for (const s of [-1, 1]) {
+      const slit = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.016, 0.02), voidGlowMat);
+      slit.position.set(s * 0.052, 0.032, -0.198);
+      slit.rotation.z = s * 0.18;
+      this.maskGroup.add(slit);
+    }
     for (let i = -2; i <= 2; i++) {
-      const spike = new THREE.Mesh(new THREE.ConeGeometry(0.04, 0.28 + (2 - Math.abs(i)) * 0.06, 5), trimMat);
-      spike.position.set(i * 0.08, 0.24, -0.04);
+      const spike = castObj(new THREE.Mesh(new THREE.ConeGeometry(0.036, 0.26 + (2 - Math.abs(i)) * 0.06, 6), steelTrimMat));
+      spike.position.set(i * 0.078, 0.22, -0.04);
+      spike.rotation.z = -i * 0.14;
       this.maskGroup.add(spike);
     }
     this.headGroup.add(this.maskGroup);
 
-    // Right Arm + Void Greatsword
-    this.rightArm = new THREE.Group();
-    this.rightArm.position.set(0.48, 0.26, 0);
-    this.torso.add(this.rightArm);
-    const rArmMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.085, 0.56, 8), this.armorMat);
-    rArmMesh.position.y = -0.24;
-    this.rightArm.add(rArmMesh);
+    // ========================================================
+    // ARMS & ARTICULATED FOREARMS + VOID GREATSWORD
+    // ========================================================
+    const upperGeo = makeLimbGeo(0.095, 0.082, 0.072, 0.30);
+    const lowerGeo = makeLimbGeo(0.070, 0.064, 0.052, 0.28);
 
+    this.rightArm = new THREE.Group();
+    this.rightArm.position.set(0.46, 0.26, 0);
+    this.torso.add(this.rightArm);
+    this.rightArm.add(castObj(new THREE.Mesh(upperGeo, this.armorMat)));
+
+    this.rightForearm = new THREE.Group();
+    this.rightForearm.position.set(0, -0.29, 0);
+    this.rightArm.add(this.rightForearm);
+    this.rightForearm.add(castObj(new THREE.Mesh(lowerGeo, steelTrimMat)));
+
+    const rGauntlet = castObj(new THREE.Mesh(new THREE.SphereGeometry(0.062, 10, 8), this.armorMat));
+    rGauntlet.position.set(0, -0.28, -0.01);
+    this.rightForearm.add(rGauntlet);
+
+    // Beveled Obsidian-Void Greatsword
     this.weaponMat = new THREE.MeshStandardMaterial({
-      color: 0x261a38,
-      emissive: new THREE.Color(0xb840ff),
-      emissiveIntensity: 0.9,
-      roughness: 0.25,
-      metalness: 0.85
+      color: 0x201532,
+      map: obsidianMaps.map,
+      bumpMap: obsidianMaps.bumpMap,
+      bumpScale: 0.02,
+      emissive: new THREE.Color(0x9b30ff),
+      emissiveIntensity: 0.55,
+      roughness: 0.22,
+      metalness: 0.88
     });
-    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.24, 1.55), this.weaponMat);
-    blade.position.set(0, -0.48, -0.95);
-    this.rightArm.add(blade);
+    const gsShape = new THREE.Shape();
+    gsShape.moveTo(-0.08, 0);
+    gsShape.lineTo(0.08, 0);
+    gsShape.lineTo(0.11, 1.18);
+    gsShape.lineTo(0, 1.54);
+    gsShape.lineTo(-0.11, 1.18);
+    gsShape.closePath();
+    const gsGeo = new THREE.ExtrudeGeometry(gsShape, { depth: 0.032, bevelEnabled: true, bevelThickness: 0.014, bevelSize: 0.012, bevelSegments: 2 });
+    gsGeo.translate(0, 0, -0.016);
+    gsGeo.rotateY(Math.PI / 2);
+    gsGeo.rotateX(-Math.PI / 2);
+    const blade = castObj(new THREE.Mesh(gsGeo, this.weaponMat));
+    blade.position.set(0, -0.28, -0.18);
+    this.rightForearm.add(blade);
+
+    const bladeCore = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.038, 1.16), voidGlowMat);
+    bladeCore.position.set(0, -0.28, -0.80);
+    this.rightForearm.add(bladeCore);
+
+    const crossguard = castObj(new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.075, 0.085), steelTrimMat));
+    crossguard.position.set(0, -0.28, -0.18);
+    this.rightForearm.add(crossguard);
+
+    const swordHilt = castObj(new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.034, 0.34, 8), leatherMat));
+    swordHilt.rotation.x = Math.PI / 2;
+    swordHilt.position.set(0, -0.28, -0.02);
+    this.rightForearm.add(swordHilt);
 
     this.telegraphMat = new THREE.MeshBasicMaterial({
       color: 0xd058ff,
@@ -233,31 +532,57 @@ export class VoidKingBoss {
       depthWrite: false
     });
     this.telegraphOrb = new THREE.Mesh(new THREE.SphereGeometry(0.4, 10, 8), this.telegraphMat);
-    this.telegraphOrb.position.set(0, -0.48, -1.4);
-    this.rightArm.add(this.telegraphOrb);
+    this.telegraphOrb.position.set(0, -0.28, -1.25);
+    this.rightForearm.add(this.telegraphOrb);
 
-    // Left Arm
     this.leftArm = new THREE.Group();
-    this.leftArm.position.set(-0.48, 0.26, 0);
+    this.leftArm.position.set(-0.46, 0.26, 0);
     this.torso.add(this.leftArm);
-    const lArmMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.085, 0.56, 8), this.armorMat);
-    lArmMesh.position.y = -0.24;
-    this.leftArm.add(lArmMesh);
+    this.leftArm.add(castObj(new THREE.Mesh(upperGeo, this.armorMat)));
 
-    // Legs
-    this.leftLeg = new THREE.Group();
-    this.leftLeg.position.set(-0.2, 0.72, 0);
-    this.visual.add(this.leftLeg);
-    const lLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.09, 0.68, 8), this.armorMat);
-    lLeg.position.y = -0.34;
-    this.leftLeg.add(lLeg);
+    this.leftForearm = new THREE.Group();
+    this.leftForearm.position.set(0, -0.29, 0);
+    this.leftArm.add(this.leftForearm);
+    this.leftForearm.add(castObj(new THREE.Mesh(lowerGeo, steelTrimMat)));
 
-    this.rightLeg = new THREE.Group();
-    this.rightLeg.position.set(0.2, 0.72, 0);
-    this.visual.add(this.rightLeg);
-    const rLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.09, 0.68, 8), this.armorMat);
-    rLeg.position.y = -0.34;
-    this.rightLeg.add(rLeg);
+    const lGauntlet = castObj(new THREE.Mesh(new THREE.SphereGeometry(0.062, 10, 8), this.armorMat));
+    lGauntlet.position.set(0, -0.28, -0.01);
+    this.leftForearm.add(lGauntlet);
+
+    // ========================================================
+    // LEGS + ARTICULATED KNEES & OBSIDIAN SABATONS
+    // ========================================================
+    const thighGeo = makeLimbGeo(0.125, 0.105, 0.085, 0.36);
+    const shinGeo = makeLimbGeo(0.082, 0.075, 0.056, 0.36);
+
+    const buildLeg = (xSign) => {
+      const hip = new THREE.Group();
+      hip.position.set(xSign * 0.18, 0.72, 0);
+      this.visual.add(hip);
+      hip.add(castObj(new THREE.Mesh(thighGeo, this.armorMat)));
+
+      const knee = castObj(new THREE.Mesh(new THREE.SphereGeometry(0.088, 10, 8), steelTrimMat));
+      knee.position.set(0, -0.36, -0.01);
+      hip.add(knee);
+
+      const shin = new THREE.Group();
+      shin.position.set(0, -0.36, 0);
+      hip.add(shin);
+      shin.add(castObj(new THREE.Mesh(shinGeo, this.armorMat)));
+
+      const sabaton = castObj(new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.10, 0.27), steelTrimMat));
+      sabaton.position.set(0, -0.35, -0.06);
+      shin.add(sabaton);
+
+      return { hip, shin };
+    };
+
+    const lParts = buildLeg(-1);
+    const rParts = buildLeg(1);
+    this.leftLeg = lParts.hip;
+    this.leftShin = lParts.shin;
+    this.rightLeg = rParts.hip;
+    this.rightShin = rParts.shin;
   }
 
   get position() {
@@ -499,10 +824,17 @@ export class VoidKingBoss {
       }
     }
 
+    this.bossClock += dt;
+
     if (this.state === 'defeated_kneel') {
       // Dramatic kneeling pose for Ending Cutscene!
       this.visual.position.y = THREE.MathUtils.lerp(this.visual.position.y, -0.68, Math.min(1, dt * 6));
       this.torso.rotation.x = THREE.MathUtils.lerp(this.torso.rotation.x, -0.32, Math.min(1, dt * 6));
+      if (this.leftShin && this.rightShin) {
+        this.leftShin.rotation.x = THREE.MathUtils.lerp(this.leftShin.rotation.x, -1.1, Math.min(1, dt * 6));
+        this.rightShin.rotation.x = THREE.MathUtils.lerp(this.rightShin.rotation.x, -1.1, Math.min(1, dt * 6));
+      }
+      this._animateCloak(0.6, 0.03);
       return;
     }
 
@@ -639,9 +971,62 @@ export class VoidKingBoss {
 
     this.root.rotation.y = this.yaw;
     this.walkPhase += dt * (moving ? 7 : 2.2);
-    this.leftLeg.rotation.x = moving ? Math.sin(this.walkPhase) * 0.5 : 0;
-    this.rightLeg.rotation.x = moving ? -Math.sin(this.walkPhase) * 0.5 : 0;
+    const stride = Math.sin(this.walkPhase);
+    const breath = Math.sin(this.bossClock * 2.2);
+
+    this.leftLeg.rotation.x = moving ? stride * 0.5 : breath * 0.025;
+    this.rightLeg.rotation.x = moving ? -stride * 0.5 : -breath * 0.025;
+    if (this.leftShin && this.rightShin) {
+      this.leftShin.rotation.x = this.state === 'stunned' ? -0.72 : moving ? -Math.max(0, -stride) * 0.62 - 0.08 : -0.06;
+      this.rightShin.rotation.x = this.state === 'stunned' ? -0.72 : moving ? -Math.max(0, stride) * 0.62 - 0.08 : -0.06;
+    }
+
+    // Expressive greatsword combat, casting, and idle breathing animations
+    const lerpF = Math.min(1, dt * 10);
+    this.torso.scale.y = 1 + breath * 0.014;
+    if (this.state === 'windup_combo') {
+      this.rightArm.rotation.x = THREE.MathUtils.lerp(this.rightArm.rotation.x, 2.2, lerpF);
+      this.rightArm.rotation.z = THREE.MathUtils.lerp(this.rightArm.rotation.z, -0.35, lerpF);
+      if (this.rightForearm) this.rightForearm.rotation.x = THREE.MathUtils.lerp(this.rightForearm.rotation.x, 0.55, lerpF);
+      this.torso.rotation.y = THREE.MathUtils.lerp(this.torso.rotation.y, -0.35, lerpF);
+    } else if (this.state === 'strike_combo') {
+      this.rightArm.rotation.x = THREE.MathUtils.lerp(this.rightArm.rotation.x, -0.82, Math.min(1, dt * 20));
+      this.rightArm.rotation.z = THREE.MathUtils.lerp(this.rightArm.rotation.z, 0.42, Math.min(1, dt * 20));
+      if (this.rightForearm) this.rightForearm.rotation.x = THREE.MathUtils.lerp(this.rightForearm.rotation.x, 0.12, Math.min(1, dt * 20));
+      this.torso.rotation.y = THREE.MathUtils.lerp(this.torso.rotation.y, 0.45, Math.min(1, dt * 20));
+    } else if (this.state === 'windup_volley' || this.state === 'windup_meteor') {
+      this.leftArm.rotation.x = THREE.MathUtils.lerp(this.leftArm.rotation.x, 1.6, lerpF);
+      this.rightArm.rotation.x = THREE.MathUtils.lerp(this.rightArm.rotation.x, 1.35, lerpF);
+      if (this.rightForearm) this.rightForearm.rotation.x = THREE.MathUtils.lerp(this.rightForearm.rotation.x, 0.35, lerpF);
+      this.torso.rotation.y = THREE.MathUtils.lerp(this.torso.rotation.y, 0, lerpF);
+    } else {
+      this.rightArm.rotation.x = THREE.MathUtils.lerp(this.rightArm.rotation.x, moving ? -stride * 0.25 + 0.18 : 0.14 + breath * 0.04, lerpF);
+      this.rightArm.rotation.z = THREE.MathUtils.lerp(this.rightArm.rotation.z, 0.08, lerpF);
+      this.leftArm.rotation.x = THREE.MathUtils.lerp(this.leftArm.rotation.x, moving ? stride * 0.45 : 0.12 - breath * 0.04, lerpF);
+      if (this.rightForearm) this.rightForearm.rotation.x = THREE.MathUtils.lerp(this.rightForearm.rotation.x, 0.38, lerpF);
+      if (this.leftForearm) this.leftForearm.rotation.x = THREE.MathUtils.lerp(this.leftForearm.rotation.x, 0.32, lerpF);
+      this.torso.rotation.y = THREE.MathUtils.lerp(this.torso.rotation.y, moving ? -stride * 0.12 : 0, lerpF);
+    }
+
+    this._animateCloak(moving ? 1.55 : 0.9, moving ? 0.16 : 0.03);
+
     this.visual.position.y = this.state === 'stunned' ? -0.52 : 0;
+  }
+
+  _animateCloak(speedMul = 1.0, windBias = 0.03) {
+    const pos = this.cloakGeo?.attributes?.position;
+    const base = this.cloakBasePos;
+    if (!pos || !base) return;
+    for (let i = 0; i < pos.count; i++) {
+      const ix = i * 3;
+      const bx = base[ix];
+      const by = base[ix + 1];
+      const bz = base[ix + 2];
+      const normY = Math.max(0, Math.min(1, (0.74 - by) / 1.48));
+      const flutter = Math.sin(this.bossClock * (3.2 * speedMul) - normY * 3.8 + bx * 2.4) * (0.04 + 0.14 * normY * normY);
+      pos.array[ix + 2] = bz + flutter + windBias * normY;
+    }
+    pos.needsUpdate = true;
   }
 
   updateHudProjection() {}

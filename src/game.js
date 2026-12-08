@@ -7,6 +7,7 @@ import { VFXManager } from './vfx.js';
 import { SoundEngine } from './audio.js';
 import { Controls } from './controls.js';
 import { ENDING_SCENES } from './voidking.js';
+import { buildSunlitEnvTexture } from './textures.js';
 
 const _camDir = new THREE.Vector3();
 const _camOrigin = new THREE.Vector3();
@@ -68,11 +69,17 @@ export class Game {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.16;
+    this.renderer.toneMappingExposure = 1.12;
 
-    // Scene & Camera
+    // Scene, Sunlit IBL Environment Reflections & Camera
     this.scene = new THREE.Scene();
+    this.scene.environment = buildSunlitEnvTexture(this.renderer);
     this.camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.12, 260);
+
+    // Character Silhouette Rim Light + Subtle Warm Key Fill
+    this.charRimLight = new THREE.DirectionalLight(0x8be4ff, 1.35);
+    this.charKeyLight = new THREE.DirectionalLight(0xffe7c2, 0.52);
+    this.scene.add(this.charRimLight, this.charRimLight.target, this.charKeyLight, this.charKeyLight.target);
     this.cameraYaw = 0;
     this.cameraPitch = 0.14;
     this.currentFov = 60;
@@ -786,13 +793,19 @@ export class Game {
     if (this.state === 'title') {
       this.elapsed += rawDt;
       this.world.update(rawDt, this.elapsed);
+      this.player.animateIdle?.(rawDt, this.elapsed);
       const a = this.elapsed * 0.22;
+      const p = this.player.position;
       this.camera.position.set(
-        this.player.position.x + Math.sin(a) * 4.6,
-        2.05,
-        this.player.position.z + Math.cos(a) * 4.6
+        p.x + Math.sin(a) * 4.1,
+        1.85,
+        p.z + Math.cos(a) * 4.1
       );
-      this.camera.lookAt(this.player.position.x, 1.32, this.player.position.z);
+      this.camera.lookAt(p.x, 1.32, p.z);
+      this.charRimLight.position.set(p.x - Math.sin(a) * 7, 4.5, p.z - Math.cos(a) * 7);
+      this.charRimLight.target.position.set(p.x, 1.2, p.z);
+      this.charKeyLight.position.set(p.x + Math.sin(a + 0.6) * 5, 3.2, p.z + Math.cos(a + 0.6) * 5);
+      this.charKeyLight.target.position.set(p.x, 1.2, p.z);
       this.renderer.render(this.scene, this.camera);
       return;
     }
@@ -1246,6 +1259,12 @@ export class Game {
       pivotZ - cosY * cosP * 28
     );
     this.camera.lookAt(_lookAtPt);
+
+    // Keep character rim light behind Hero opposite camera for crisp silhouette sculpting
+    this.charRimLight.position.set(p.x - sinY * 8 + cosY * 3, p.y + 5.5, p.z - cosY * 8 - sinY * 3);
+    this.charRimLight.target.position.set(p.x, p.y + 1.1, p.z);
+    this.charKeyLight.position.set(p.x + sinY * 5 + cosY * 4, p.y + 3.6, p.z + cosY * 5 - sinY * 4);
+    this.charKeyLight.target.position.set(p.x, p.y + 1.1, p.z);
   }
 
   _updateHUD(dt) {
