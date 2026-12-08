@@ -99,7 +99,7 @@ export class VoidKingBoss {
 
     this.phase = 1;
     this.name = 'THE VOID KING · PHASE I';
-    this.maxHp = Math.round(550 * (diff.hp || 1) * (1 + ngPlusLevel * 0.3));
+    this.maxHp = Math.round(550 * 0.55 * (diff.hp || 1) * (1 + ngPlusLevel * 0.3));
     this.hp = this.maxHp;
     this.maxStun = 120;
     this.stun = 0;
@@ -658,7 +658,7 @@ export class VoidKingBoss {
     const isCrit = this.state === 'stunned';
     const shielded = this.getActiveCrystalCount() > 0;
     const shieldMul = shielded ? 0.42 : 1.0;
-    const finalDmg = Math.max(4, Math.round(damage * (isCrit ? 2.0 : 1.0) * shieldMul));
+    const finalDmg = Math.max(4, Math.round(damage * (isCrit ? 2.5 : 1.0) * shieldMul));
     this.hp = Math.max(0, this.hp - finalDmg);
     this.hitFlashTimer = 0.14;
     if (this.state !== 'stunned') {
@@ -691,7 +691,7 @@ export class VoidKingBoss {
       this.moveSpeed = 4.3;
       this.spawnShieldCrystals();
       this.vfx.spawnRing(this.root.position, { color: 0xc84dff, startScale: 0.8, endScale: 7.5, duration: 0.6 });
-      this.vfx.spawnCallout(_vkTmpB.set(this.root.position.x, 4.0, this.root.position.z), 'PHASE II · BREAK CRYSTALS · +HP ORBS!', 'callout-unblockable', 1.6);
+      this.vfx.spawnCallout(_vkTmpB.set(this.root.position.x, 4.0, this.root.position.z), 'PHASE II · BREAK CRYSTALS · +4 ORBS!', 'callout-unblockable', 1.6);
       audio?.playBossRedWarning?.();
     } else if (this.phase === 2 && pct <= 0.33 && this.hp > 0) {
       this.phase = 3;
@@ -700,7 +700,7 @@ export class VoidKingBoss {
       this.name = 'THE VOID KING · CATACLYSM UNBOUND';
       this.moveSpeed = 4.7;
       this.vfx.spawnRing(this.root.position, { color: 0xff2846, startScale: 0.8, endScale: 8.5, duration: 0.7 });
-      this.vfx.spawnCallout(_vkTmpB.set(this.root.position.x, 4.0, this.root.position.z), 'PHASE III · CATACLYSM · +HP ORBS!', 'callout-unblockable', 1.6);
+      this.vfx.spawnCallout(_vkTmpB.set(this.root.position.x, 4.0, this.root.position.z), 'PHASE III · CATACLYSM · +4 ORBS!', 'callout-unblockable', 1.6);
       audio?.playBossRedWarning?.();
     }
 
@@ -718,10 +718,10 @@ export class VoidKingBoss {
     if (this.state !== 'stunned' && this.stun >= this.maxStun) {
       this.state = 'stunned';
       this.stateTimer = 0;
-      this.stateDuration = 3.5;
+      this.stateDuration = 4.0;
       this.telegraphMat.opacity = 0;
       audio?.playBossStagger?.();
-      this.vfx.spawnCallout(_vkTmpB.set(this.root.position.x, 3.8, this.root.position.z), 'STUNNED · 2x CRIT!', 'callout-crit', 1.15);
+      this.vfx.spawnCallout(_vkTmpB.set(this.root.position.x, 3.8, this.root.position.z), 'STUNNED · 2.5x CRIT!', 'callout-crit', 1.15);
     }
 
     return { outcome: 'hit', damageApplied: finalDmg, isHeadshot: isCrit, phaseTransitioned };
@@ -735,7 +735,7 @@ export class VoidKingBoss {
     if (this.stun >= this.maxStun) {
       this.state = 'stunned';
       this.stateTimer = 0;
-      this.stateDuration = 3.6;
+      this.stateDuration = 4.0;
       audio?.playBossStagger?.();
     } else {
       this.state = 'stagger';
@@ -825,7 +825,7 @@ export class VoidKingBoss {
         mesh: grp,
         halo,
         pos: grp.position,
-        hp: 60,
+        hp: 50,
         angle: i * Math.PI,
         alive: true
       });
@@ -855,8 +855,8 @@ export class VoidKingBoss {
 
   hitShieldCrystal(crystal, rawDmg, audio) {
     if (!crystal || !crystal.alive) return false;
-    // Breaks cleanly in 2-3 hits from Crossbow Bolts, Axe Throws, or Cleaver Slashes
-    const dealt = Math.min(34, Math.max(24, rawDmg));
+    // Breaks cleanly in 1-2 hits from Crossbow Bolts, Axe Throws, or Cleaver Slashes
+    const dealt = Math.max(30, rawDmg);
     crystal.hp -= dealt;
     this.vfx.spawnBurst(crystal.pos, 10, 'cyan', 6.5);
     audio?.playBladeClang?.();
@@ -870,17 +870,23 @@ export class VoidKingBoss {
         if (this.shieldBubble) this.shieldBubble.visible = false;
         this.state = 'stunned';
         this.stateTimer = 0;
-        this.stateDuration = 3.5;
+        this.stateDuration = 4.0;
         this.stun = 0;
         this.telegraphMat.opacity = 0;
         audio?.playBossInterrupt?.();
         audio?.playBossStagger?.();
-        this.vfx.spawnCallout(_vkTmpB.set(this.root.position.x, 3.8, this.root.position.z), 'SHIELD BROKEN · STAGGERED 3.5s (2x CRIT)!', 'callout-parry', 1.45);
+        this.vfx.spawnCallout(_vkTmpB.set(this.root.position.x, 3.8, this.root.position.z), 'SHIELD BROKEN · STAGGERED 4.0s (2.5x CRIT)!', 'callout-parry', 1.45);
       }
       return true;
     }
     this.vfx.spawnCallout(_vkTmpB.set(crystal.pos.x, crystal.pos.y + 0.4, crystal.pos.z), `CRYSTAL -${Math.round(dealt)}`, 'callout-frost', 0.65);
     return false;
+  }
+
+  _calcBossDamage(baseDmg, player) {
+    const scaled = Math.round(baseDmg * 0.4 * this.dmgMult);
+    const maxAllowed = Math.min(55, Math.max(1, Math.floor((player?.maxHp || 650) * 0.15)));
+    return Math.max(2, Math.min(maxAllowed, scaled));
   }
 
   _clearShieldCrystals() {
@@ -901,7 +907,8 @@ export class VoidKingBoss {
       p.mesh.rotation.y += 10 * dt;
       let remove = p.life <= 0;
       if (!remove && player.isAlive() && Math.hypot(player.position.x - p.pos.x, player.position.z - p.pos.z) < 1.15) {
-        const res = player.receiveDamage(Math.round(18 * this.dmgMult), callbacks, p.origin || this.root.position);
+        const dmg = this._calcBossDamage(18, player);
+        const res = player.receiveDamage(dmg, callbacks, p.origin || this.root.position, { isVoidKing: true, bossRef: this });
         if (res !== 'dodged') remove = true;
       }
       if (remove) {
@@ -923,7 +930,8 @@ export class VoidKingBoss {
         this.vfx.spawnBurst(m.pos.clone().add(new THREE.Vector3(0, 0.5, 0)), 22, 'crimson', 9, 14);
         this.vfx.spawnRing(m.pos, { color: 0xff2233, startScale: 0.6, endScale: 4.0, duration: 0.36 });
         if (player.isAlive() && Math.hypot(player.position.x - m.pos.x, player.position.z - m.pos.z) < 3.4) {
-          player.receiveDamage(Math.round(24 * this.dmgMult), callbacks, m.pos);
+          const dmg = this._calcBossDamage(24, player);
+          player.receiveDamage(dmg, callbacks, m.pos, { isVoidKing: true, bossRef: this });
         }
         this.scene.remove(m.ring);
         this.scene.remove(m.rock);
@@ -1014,7 +1022,8 @@ export class VoidKingBoss {
         this.telegraphMat.opacity = 0;
         callbacks?.audio?.playSwing?.(3, true);
         if (dist <= 4.5 && player.isAlive()) {
-          player.receiveDamage(Math.round(20 * this.dmgMult), callbacks, this.root.position);
+          const dmg = this._calcBossDamage(20, player);
+          player.receiveDamage(dmg, callbacks, this.root.position, { isVoidKing: true, bossRef: this });
         }
       }
       if (this.stateTimer >= this.stateDuration) {

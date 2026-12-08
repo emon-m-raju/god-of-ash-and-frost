@@ -387,7 +387,7 @@ export class ShadowPantherCompanion {
     this.audio?.playPantherPounce?.();
     this.pendingHitStop = 0.04;
 
-    const dmg = Math.round(78 * this.getDamageMultiplier() * (player?.dmgMult || 1));
+    const dmg = Math.round(129 * this.getDamageMultiplier() * (player?.dmgMult || 1));
     callbacks?.onPantherTagTeamHit?.(target, dmg);
     return true;
   }
@@ -511,7 +511,7 @@ export class ShadowPantherCompanion {
         this.vfx.spawnBurst(this.root.position.clone().add(new THREE.Vector3(0, 0.85, 0)), 12, 'cyan', 7.5);
         this.audio.playBladeClang?.();
 
-        const baseClawDmg = (isFinalClaw ? 86 : 56) * this.getDamageMultiplier() * (player.dmgMult || 1) * (player.pounceDmgMult || 1) * (1 + ((player.weaponTier || 1) - 1) * 0.2);
+        const baseClawDmg = (isFinalClaw ? 142 : 92) * this.getDamageMultiplier() * (player.dmgMult || 1) * (player.pounceDmgMult || 1) * (1 + ((player.weaponTier || 1) - 1) * 0.2);
         world?.damageBarrelInArea?.(this.root.position, 4.3, this.vfx, enemies, this.audio, callbacks?.onBarrelEnemyHit);
         for (const e of enemies) {
           if (!e.isAlive()) continue;
@@ -574,12 +574,12 @@ export class ShadowPantherCompanion {
             if (this.target.isVoidKing && this.target.shieldCrystals?.length) {
               for (const cr of this.target.shieldCrystals) {
                 if (cr.alive) {
-                  this.target.hitShieldCrystal(cr, 36, this.audio);
+                  this.target.hitShieldCrystal(cr, 52, this.audio);
                   break;
                 }
               }
             }
-            const baseDmg = (isBite ? 58 : 38) * this.getDamageMultiplier() * (player.dmgMult || 1) * (1 + ((player.weaponTier || 1) - 1) * 0.15);
+            const baseDmg = (isBite ? 96 : 63) * this.getDamageMultiplier() * (player.dmgMult || 1) * (1 + ((player.weaponTier || 1) - 1) * 0.15);
             const { dmg, isCrit } = player.rollDamage(baseDmg);
             callbacks?.onPantherAllyHit?.(this.target, dmg, isCrit || isBite);
           }

@@ -1125,17 +1125,17 @@ export class Player {
   }
 
   applyArmoryBonuses({ damageLevel = 0, vitalityLevel = 0, pounceLevel = 0, critLevel = 0 } = {}) {
-    const prevMaxHp = this.maxHp || 420;
-    const prevMaxArmor = this.maxArmor || 150;
+    const prevMaxHp = this.maxHp || 650;
+    const prevMaxArmor = this.maxArmor || 250;
 
     this.armory = { damageLevel, vitalityLevel, pounceLevel, critLevel };
     this.dmgMult = 1 + damageLevel * 0.15;
     this.pounceDmgMult = 1 + pounceLevel * 0.15;
-    this.pounceMaxCooldown = Math.max(3.0, 7.0 - pounceLevel * 0.65);
+    this.pounceMaxCooldown = Math.max(1.95, (7.0 - pounceLevel * 0.65) * 0.65);
     this.critChance = Math.min(0.78, 0.14 + critLevel * 0.06);
 
-    const newMaxHp = 420 + vitalityLevel * 40;
-    const newMaxArmor = 150 + vitalityLevel * 25;
+    const newMaxHp = 650 + vitalityLevel * 40;
+    const newMaxArmor = 250 + vitalityLevel * 25;
     if (newMaxHp > prevMaxHp) {
       this.hp = Math.min(newMaxHp, this.hp + (newMaxHp - prevMaxHp));
     }
@@ -1156,12 +1156,13 @@ export class Player {
   }
 
   addUltCharge(amount = 0) {
-    this.ultCharge = Math.min(this.maxUltCharge, Math.max(0, (this.ultCharge || 0) + amount));
+    const scaled = amount > 0 ? amount * (1 / 0.65) : amount;
+    this.ultCharge = Math.min(this.maxUltCharge, Math.max(0, (this.ultCharge || 0) + scaled));
   }
 
-  applyMeleeLifesteal() {
+  applyMeleeLifesteal(amount = 12) {
     if (!this.isAlive()) return;
-    this.hp = Math.min(this.maxHp, this.hp + 5);
+    this.hp = Math.min(this.maxHp, this.hp + amount);
   }
 
   triggerUltimate(autoTarget, cameraYaw) {
@@ -1192,8 +1193,8 @@ export class Player {
     return {
       pos: p.clone(),
       range: 14.0,
-      dmg: Math.round(280 * tierMul),
-      bossDmg: Math.round(360 * tierMul)
+      dmg: Math.round(462 * tierMul),
+      bossDmg: Math.round(594 * tierMul)
     };
   }
 
@@ -1397,11 +1398,12 @@ export class Player {
     this.root.rotation.y = 0;
 
     const vit = this.armory?.vitalityLevel || 0;
-    this.maxHp = 420 + vit * 40;
+    this.maxHp = 650 + vit * 40;
     this.hp = this.maxHp;
     this.armorLevel = 2;
-    this.maxArmor = 150 + vit * 25;
+    this.maxArmor = 250 + vit * 25;
     this.armor = this.maxArmor;
+    this.secondWindUsed = false;
     this.medkits = 3;
     this.medkitDuration = 0.8;
     this.medkitTimer = 0;
@@ -1413,7 +1415,7 @@ export class Player {
 
     this.dmgMult = 1 + (this.armory?.damageLevel || 0) * 0.15;
     this.pounceDmgMult = 1 + (this.armory?.pounceLevel || 0) * 0.15;
-    this.pounceMaxCooldown = Math.max(3.0, 7.0 - (this.armory?.pounceLevel || 0) * 0.65);
+    this.pounceMaxCooldown = Math.max(1.95, (7.0 - (this.armory?.pounceLevel || 0) * 0.65) * 0.65);
     this.critChance = Math.min(0.75, 0.12 + (this.armory?.critLevel || 0) * 0.06);
 
     this.vy = 0;
@@ -1427,6 +1429,7 @@ export class Player {
     this.flipTimer = 0;
     this.invulnTimer = 0;
     this.damageCooldown = 0;
+    this.damageGraceTimer = 0;
 
     this.lungeTimer = 0;
     this.lungeDir = new THREE.Vector3();
@@ -1439,7 +1442,7 @@ export class Player {
     this.heavyMaxCooldown = 1.4;
     this.pounceCooldown = 0;
     this.warCryCooldown = 0;
-    this.warCryMaxCooldown = 22;
+    this.warCryMaxCooldown = 14.3;
     this.warCryTimer = 0;
     this.warCryAnimTimer = 0;
     this.activeGem = null;
@@ -1564,7 +1567,7 @@ export class Player {
 
   equipArmor(level) {
     const vitBonus = (this.armory?.vitalityLevel || 0) * 25;
-    const caps = [0, 75 + vitBonus, 150 + vitBonus, 210 + vitBonus];
+    const caps = [0, 150 + vitBonus, 250 + vitBonus, 340 + vitBonus];
     const newMax = caps[Math.min(3, Math.max(1, level))];
     if (level > this.armorLevel || this.armor < newMax) {
       this.armorLevel = Math.max(this.armorLevel, level);
@@ -1723,7 +1726,28 @@ export class Player {
     return false;
   }
 
-  receiveDamage(rawDmg, callbacks, sourcePos = null) {
+  triggerSecondWind(boss = null, callbacks = null) {
+    if (this.secondWindUsed) return false;
+    this.secondWindUsed = true;
+    this.hp = Math.max(1, Math.round(this.maxHp * 0.5));
+    const capArmor = Math.max(this.maxArmor || 250, 250);
+    this.armor = Math.min(capArmor, this.armor + 150);
+    this.invulnTimer = Math.max(this.invulnTimer, 2.2);
+    this.damageGraceTimer = Math.max(this.damageGraceTimer, 2.2);
+    this.damageCooldown = Math.max(this.damageCooldown, 2.2);
+
+    const p = this.root.position;
+    this.vfx.spawnRing(p, { color: 0xffd24a, startScale: 0.8, endScale: 12.0, duration: 0.65 });
+    this.vfx.spawnRing(p, { color: 0xfff0a0, startScale: 0.5, endScale: 8.5, duration: 0.45 });
+    this.vfx.spawnBurst(_pTmp.set(p.x, 1.4, p.z), 36, 'gold', 11.0, 14);
+    this.vfx.spawnCallout(_pTmp2.set(p.x, 2.75, p.z), 'GUARDIAN SECOND WIND! +50% HP +150 ARMOR!', 'callout-gold', 1.8);
+    this.audio?.playGodSlayer?.();
+    this.audio?.playHealOrb?.();
+    callbacks?.onSecondWind?.(boss);
+    return true;
+  }
+
+  receiveDamage(rawDmg, callbacks, sourcePos = null, opts = {}) {
     if (!this.isAlive()) return false;
     if (this.dodgeTimer > 0.04) {
       if (this.counterTimer <= 0) {
@@ -1732,20 +1756,32 @@ export class Player {
       }
       return 'dodged';
     }
-    if (this.invulnTimer > 0 || this.damageCooldown > 0) return false;
+    if (this.invulnTimer > 0 || this.damageCooldown > 0 || this.damageGraceTimer > 0) return false;
     let dmg = this.vitalityBuffTimer > 0 ? Math.round(rawDmg * 0.85) : rawDmg;
     if (this.ultBuffTimer > 0) dmg = Math.round(dmg * 0.6); // 6s Super Armor protection
+    const vkCap = opts?.isVoidKing ? Math.min(55, Math.max(1, Math.floor(this.maxHp * 0.15))) : Infinity;
+    dmg = Math.min(vkCap, dmg);
     if (this.armor > 0) {
       const absorbed = Math.min(this.armor, Math.round(dmg * 0.55));
       this.armor -= absorbed;
       dmg -= absorbed;
     }
+    dmg = Math.min(vkCap, dmg);
     this.hp = Math.max(0, this.hp - dmg);
-    this.damageCooldown = 0.85;
+    this.damageGraceTimer = 1.2;
+    this.damageCooldown = 1.2;
     this.addUltCharge(14);
     this.audio.playPlayerHurt();
     this.vfx.spawnBurst(_pTmp.set(this.root.position.x, 1.2, this.root.position.z), 8, 'crimson', 5.5);
     callbacks?.onPlayerHurt?.(dmg, sourcePos);
+
+    if (this.hp <= 0 && !this.secondWindUsed) {
+      const activeBoss = opts?.bossRef || callbacks?.getActiveBossForSecondWind?.();
+      if (activeBoss && (!activeBoss.isAlive || activeBoss.isAlive())) {
+        this.triggerSecondWind(activeBoss, callbacks);
+        return 'second_wind';
+      }
+    }
     return true;
   }
 
@@ -1844,7 +1880,7 @@ export class Player {
       (this.furyTimer > 0 ? 1.35 : 1.0) *
       (this.warCryTimer > 0 ? 1.3 : 1.0) *
       (isStorm ? 1.38 : 1.0);
-    const baseDmg = 78 * this.dmgMult * buffDmgMul * (1 + (this.weaponTier - 1) * 0.2);
+    const baseDmg = 129 * this.dmgMult * buffDmgMul * (1 + (this.weaponTier - 1) * 0.2);
     const { dmg, isCrit } = this.rollDamage(baseDmg);
     this.bolts.push({
       mesh: grp,
@@ -1881,6 +1917,7 @@ export class Player {
     if (this.dodgeCooldown > 0) this.dodgeCooldown = Math.max(0, this.dodgeCooldown - dt * feverCdMul);
     if (this.invulnTimer > 0) this.invulnTimer -= dt;
     if (this.damageCooldown > 0) this.damageCooldown -= dt;
+    if (this.damageGraceTimer > 0) this.damageGraceTimer = Math.max(0, this.damageGraceTimer - dt);
     if (this.meleeResetTimer > 0) this.meleeResetTimer -= dt;
     if (this.heavyCooldown > 0) this.heavyCooldown = Math.max(0, this.heavyCooldown - dt * feverCdMul);
     if (this.pounceCooldown > 0) this.pounceCooldown = Math.max(0, this.pounceCooldown - dt * feverCdMul);
@@ -2018,7 +2055,7 @@ export class Player {
           (this.warCryTimer > 0 ? 1.3 : 1.0) *
           (this.feverTimer > 0 ? 1.2 : 1.0) *
           (1 + (this.weaponTier - 1) * 0.2);
-        const slamDmg = Math.round(135 * slamMul);
+        const slamDmg = Math.round(223 * slamMul);
         this.vfx.spawnRing(this.root.position, { color: 0xffd24a, startScale: 0.6, endScale: 6.2, duration: 0.44 });
         this.vfx.spawnRing(this.root.position, { color: 0x28f5ff, startScale: 0.4, endScale: 5.0, duration: 0.36 });
         this.vfx.spawnBurst(this.root.position.clone().add(new THREE.Vector3(0, 0.6, 0)), 22, 'gold', 8.5);
@@ -2083,7 +2120,7 @@ export class Player {
         if (this.launchAirborne) {
           this.launchAirborne = false;
           const slamMul = this.dmgMult * (this.overchargeTimer > 0 ? 1.25 : 1.0) * (this.warCryTimer > 0 ? 1.3 : 1.0) * (1 + (this.weaponTier - 1) * 0.2);
-          const slamDmg = Math.round((this.aerialSlamArmed ? 135 : 92) * slamMul);
+          const slamDmg = Math.round((this.aerialSlamArmed ? 223 : 152) * slamMul);
           this.aerialSlamArmed = false;
           this.vfx.spawnRing(this.root.position, { color: 0xffd24a, startScale: 0.6, endScale: 6.2, duration: 0.44 });
           this.vfx.spawnRing(this.root.position, { color: 0x28f5ff, startScale: 0.4, endScale: 5.0, duration: 0.36 });
@@ -2206,7 +2243,7 @@ export class Player {
           this.vfx.spawnRing(this.root.position, { color: 0xffd24a, startScale: 0.6, endScale: 4.8, duration: 0.36 });
           this.vfx.spawnCallout(_pTmp.set(this.root.position.x, 2.35, this.root.position.z), 'COUNTER-CLEAVE!', 'callout-parry', 0.9);
           events.meleeHit = {
-            dmg: Math.round(202 * tierMul * 1.65),
+            dmg: Math.round(333 * tierMul * 1.65),
             isCrit: true,
             isCounter: true,
             range: isSolar ? 5.5 : 5.0,
@@ -2218,12 +2255,12 @@ export class Player {
             fwdX,
             fwdZ
           };
-          if (isSolar) this._spawnFireWave(fwdX, fwdZ, Math.round(105 * tierMul));
+          if (isSolar) this._spawnFireWave(fwdX, fwdZ, Math.round(173 * tierMul));
         } else if (this.meleeKind === 'heavy') {
           this.vfx.spawnSlashArc(this.root.position, this.yaw, 0.14, isSolar ? 0xff7722 : 0x28f5ff, 1.85, false);
           this.vfx.spawnSlashArc(this.root.position, this.yaw, -0.18, isSolar ? 0xffd24a : 0xff2e4c, 1.85, true);
           this.vfx.spawnRing(this.root.position, { color: isSolar ? 0xff7722 : 0x28f5ff, startScale: 0.6, endScale: 4.4, duration: 0.32 });
-          const { dmg, isCrit } = this.rollDamage(138 * tierMul);
+          const { dmg, isCrit } = this.rollDamage(228 * tierMul);
           events.meleeHit = {
             dmg,
             isCrit,
@@ -2236,11 +2273,11 @@ export class Player {
             fwdX,
             fwdZ
           };
-          if (isSolar) this._spawnFireWave(fwdX, fwdZ, Math.round(92 * tierMul));
+          if (isSolar) this._spawnFireWave(fwdX, fwdZ, Math.round(152 * tierMul));
         } else {
           const isSlot1 = this.activeSlot === 1;
           const isBlades = this.activeSlot === 3;
-          const table = isSlot1 ? [72, 78, 88, 114] : isBlades ? [69, 72, 78, 102] : [105, 114, 141];
+          const table = isSlot1 ? [119, 129, 145, 188] : isBlades ? [114, 119, 129, 168] : [173, 188, 233];
           const base = table[Math.min(table.length - 1, Math.max(0, this.meleeStep - 1))];
           const isFinisherStep = this.meleeStep === (isSlot1 || isBlades ? 4 : 3);
           const color = isSolar
@@ -2275,7 +2312,7 @@ export class Player {
             fwdX,
             fwdZ
           };
-          if (isSolar) this._spawnFireWave(fwdX, fwdZ, Math.round(78 * tierMul));
+          if (isSolar) this._spawnFireWave(fwdX, fwdZ, Math.round(129 * tierMul));
         }
       }
     }
@@ -2452,7 +2489,7 @@ export class Player {
         if (dx * dx + dz * dz < hitR * hitR && Math.abs(this.axePos.y - (e.position.y + 1.3)) < 1.8) {
           this.axeHitSet.add(e);
           const buffDmgMul = (this.overchargeTimer > 0 ? 1.25 : 1.0) * (this.furyTimer > 0 ? 1.35 : 1.0) * (this.warCryTimer > 0 ? 1.3 : 1.0);
-          const dmg = Math.round(150 * this.dmgMult * buffDmgMul * (1 + (this.weaponTier - 1) * 0.2));
+          const dmg = Math.round(248 * this.dmgMult * buffDmgMul * (1 + (this.weaponTier - 1) * 0.2));
           callbacks?.onAxeHitEnemy?.(e, dmg, this.axePos);
           this.axeState = 'embedded';
           this.audio.playAxeStick();
@@ -2492,7 +2529,7 @@ export class Player {
         if (!e.isAlive() || this.axeHitSet.has(e)) continue;
         if (Math.hypot(e.position.x - this.axePos.x, e.position.z - this.axePos.z) < 1.25) {
           this.axeHitSet.add(e);
-          const returnDmg = Math.round(98 * this.dmgMult * (1 + (this.weaponTier - 1) * 0.2));
+          const returnDmg = Math.round(162 * this.dmgMult * (1 + (this.weaponTier - 1) * 0.2));
           callbacks?.onAxeHitEnemy?.(e, returnDmg, this.axePos);
         }
       }

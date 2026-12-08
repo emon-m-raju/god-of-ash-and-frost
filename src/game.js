@@ -713,10 +713,18 @@ export class Game {
         }
       }
 
-      // Void King Phase Transition -> drop 3 Healing Orbs (+60 HP each) automatically!
+      // Void King Phase Transition -> drop 4 Healing Orbs (+80 HP each) automatically!
       if (enemy.isVoidKing && res.phaseTransitioned) {
-        this.loot.spawnHealOrbs(enemy.position, 3);
-        this.showBanner(`VOID KING PHASE ${res.phaseTransitioned} · 3 HEALTH ORBS (+60 HP) DROPPED!`, 'frost');
+        this.loot.spawnHealOrbs(enemy.position, 4);
+        if (Array.isArray(this.loot.items)) {
+          for (let idx = Math.max(0, this.loot.items.length - 4); idx < this.loot.items.length; idx++) {
+            const it = this.loot.items[idx];
+            if (it?.type === 'heal_orb' && it.def) {
+              it.def = { ...it.def, label: '+80 HP HEALTH ORB!' };
+            }
+          }
+        }
+        this.showBanner(`VOID KING PHASE ${res.phaseTransitioned} · 4 HEALTH ORBS (+80 HP) DROPPED!`, 'frost');
       }
 
       // Apply Socketed Elemental Weapon Gem & Storm-Arc Cannon Chain Lightning effects
@@ -1087,6 +1095,34 @@ export class Game {
 
     const callbacks = {
       audio: this.audio,
+      getActiveBossForSecondWind: () => this.enemies.getActiveBoss(),
+      onSecondWind: (boss) => {
+        this.showBanner('⚡ GUARDIAN SECOND WIND! +50% HP +150 ARMOR!', 'gold');
+        this.triggerShake(0.45, 0.35);
+        for (const e of this.enemies.getAliveEnemies()) {
+          const dx = e.position.x - this.player.position.x;
+          const dz = e.position.z - this.player.position.z;
+          const d = Math.hypot(dx, dz) || 0.001;
+          if (e === boss || e.isVoidKing || d <= 12) {
+            const push = e.isVoidKing || e.isBoss ? 7.5 : 6.0;
+            e.position.x += (dx / d) * push;
+            e.position.z += (dz / d) * push;
+            const r = Math.hypot(e.position.x, e.position.z);
+            if (r > ISLAND_RADIUS - 3.5) {
+              const s = (ISLAND_RADIUS - 3.5) / r;
+              e.position.x *= s;
+              e.position.z *= s;
+            }
+            if (e.isVoidKing) {
+              e.state = 'stagger';
+              e.stateTimer = 0;
+              e.stateDuration = 1.4;
+              if (e.telegraphMat) e.telegraphMat.opacity = 0;
+              this.vfx.spawnBurst(e.position.clone().add(new THREE.Vector3(0, 1.8, 0)), 22, 'gold', 8);
+            }
+          }
+        }
+      },
       onPerfectDodge: () => {
         this.perfectDodges++;
         this.slowMoTimer = 0.25;
@@ -1155,6 +1191,9 @@ export class Game {
           knockback: isFinalClaw ? 1.5 : 0.7,
           audio: this.audio
         });
+        if (res && res.outcome !== 'blocked' && res.outcome !== 'ignored') {
+          this.player.applyMeleeLifesteal?.();
+        }
         this._handleEnemyHitResult(enemy, res, 'PANTHER FRENZY');
         this.triggerShake(isFinalClaw ? 0.24 : 0.12, 0.14);
       },
@@ -1168,6 +1207,9 @@ export class Game {
           knockback: 0.6,
           audio: this.audio
         });
+        if (res && res.outcome !== 'blocked' && res.outcome !== 'ignored') {
+          this.player.applyMeleeLifesteal?.();
+        }
         this._handleEnemyHitResult(enemy, res, 'SHADOW PANTHER');
       },
       onPantherTagTeamHit: (enemy, dmg) => {
@@ -1181,6 +1223,9 @@ export class Game {
           knockback: 1.5,
           audio: this.audio
         });
+        if (res && res.outcome !== 'blocked' && res.outcome !== 'ignored') {
+          this.player.applyMeleeLifesteal?.();
+        }
         this._handleEnemyHitResult(enemy, res, 'TAG-TEAM FINISHER');
         this.triggerShake(0.24, 0.16);
       }
@@ -1266,7 +1311,7 @@ export class Game {
       this.triggerShake(0.42, 0.34);
     }
 
-    // Resolve Melee Hits & Destructible Magma Barrels (+ Cleaver Crystal hits + +5 HP Lifesteal)
+    // Resolve Melee Hits & Destructible Magma Barrels (+ Cleaver Crystal hits + +12 HP Lifesteal)
     if (pEvents.meleeHit) {
       const mh = pEvents.meleeHit;
       const weaponName = mh.isCounter
@@ -1300,7 +1345,7 @@ export class Game {
           const dot = dist > 0.01 ? (dx * mh.fwdX + dz * mh.fwdZ) / dist : 1;
           if (dot >= mh.arcDot) {
             landedHit = true;
-            this.player.applyMeleeLifesteal?.(); // Passive +5 HP Lifesteal per melee hit
+            this.player.applyMeleeLifesteal?.(); // Passive +12 HP Lifesteal per melee hit
             const res = e.takeHit({
               attackerPos: this.player.position,
               damage: mh.dmg,
@@ -1401,6 +1446,12 @@ export class Game {
     const nearbyEngaged = this.enemies.getNearbyEngagedCount(this.player.position, 20);
     this.audio.setBattleIntensity(nearbyEngaged, true);
 
+    let orbsBefore = 0;
+    if (Array.isArray(this.loot.items)) {
+      for (const it of this.loot.items) {
+        if (it?.type === 'heal_orb') orbsBefore++;
+      }
+    }
     this.loot.update(dt, this.elapsed, this.player, this.audio, {
       onLootToast: (msg) => this.showBanner(msg, 'gold'),
       onShardPickup: (val) => {
@@ -1409,6 +1460,16 @@ export class Game {
         this._updateUpgradeUI();
       }
     });
+    if (orbsBefore > 0 && Array.isArray(this.loot.items) && this.player.isAlive()) {
+      let orbsAfter = 0;
+      for (const it of this.loot.items) {
+        if (it?.type === 'heal_orb') orbsAfter++;
+      }
+      const collectedOrbs = Math.max(0, orbsBefore - orbsAfter);
+      if (collectedOrbs > 0) {
+        this.player.hp = Math.min(this.player.maxHp, this.player.hp + 20 * collectedOrbs);
+      }
+    }
 
     // Mode-Specific Wave / Stage Progression
     const aliveCount = this.enemies.getAliveCount();
@@ -1493,7 +1554,13 @@ export class Game {
       if (this.streakDecayTimer <= 0) this.streakCount = 0;
     }
 
-    // Check Player Defeat
+    // Check Guardian Second Wind or Player Defeat
+    if (!this.player.isAlive()) {
+      const activeBoss = this.enemies.getActiveBoss();
+      if (!this.player.secondWindUsed && activeBoss && activeBoss.isAlive()) {
+        this.player.triggerSecondWind(activeBoss, callbacks);
+      }
+    }
     if (!this.player.isAlive()) {
       this._triggerDefeat();
       return;
