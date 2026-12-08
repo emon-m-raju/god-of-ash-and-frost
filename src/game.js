@@ -59,6 +59,11 @@ export class Game {
     this.selectedSkin = 'spartan';
     this.mode = 'royale'; // royale | horde | boss
     this.upgradeDrawerOpen = false;
+    this.resScale = 1.0;
+    this._shadowFrame = 0;
+    this._hudAccum = 0.12;
+    this._radarAccum = 0.12;
+    this._hudCache = {};
 
     // Three.js Renderer (60 FPS Mobile Anti-Lag Optimized)
     this.isMobile =
@@ -74,16 +79,22 @@ export class Game {
     const initParent = dom.canvas?.parentElement;
     const initW = Math.max(1, initParent?.clientWidth || window.innerWidth);
     const initH = Math.max(1, initParent?.clientHeight || window.innerHeight);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.isMobile ? 1.15 : 1.5));
+    this._viewW = initW;
+    this._viewH = initH;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.isMobile ? 1.0 : 1.25));
     this.renderer.setSize(initW, initH, false);
-    this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // Disable heavy real-time shadow maps on mobile (grounded contact shadows used instead);
+    // on desktop use crisp PCFShadowMap updated every 3rd frame.
+    this.renderer.shadowMap.enabled = !this.isMobile;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.shadowMap.needsUpdate = !this.isMobile;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.12;
 
-    // Scene, Sunlit IBL Environment Reflections & Adaptive Camera (Uses strictly 1 Hemi + 1 Sun from BattlegroundWorld)
+    // Scene, Sunlit IBL Environment Reflections (Desktop only; lightweight Hemi+Sun on Mobile)
     this.scene = new THREE.Scene();
-    this.scene.environment = buildSunlitEnvTexture(this.renderer);
+    this.scene.environment = this.isMobile ? null : buildSunlitEnvTexture(this.renderer);
     this.camera = new THREE.PerspectiveCamera(initW < initH ? 66 : 56, initW / initH, 0.12, 260);
     this.cameraYaw = 0;
     this.cameraPitch = 0.14;
@@ -103,11 +114,12 @@ export class Game {
 
     // Subsystems
     this.audio = new SoundEngine();
-    this.vfx = new VFXManager(this.scene, dom.calloutLayer);
-    this.world = new BattlegroundWorld(this.scene);
-    this.player = new Player(this.scene, this.vfx, this.audio);
-    this.enemies = new EnemyManager(this.scene, this.vfx, this.world, dom.enemyBars);
-    this.loot = new LootManager(this.scene, this.vfx);
+    this.vfx = new VFXManager(this.scene, dom.calloutLayer, this.isMobile);
+    this.vfx.setViewportSize(initW, initH);
+    this.world = new BattlegroundWorld(this.scene, this.isMobile);
+    this.player = new Player(this.scene, this.vfx, this.audio, this.isMobile);
+    this.enemies = new EnemyManager(this.scene, this.vfx, this.world, dom.enemyBars, this.isMobile);
+    this.loot = new LootManager(this.scene, this.vfx, this.isMobile);
     this.controls = new Controls(dom.canvas, dom.controls);
 
     // 3D Glowing Target Ring under Auto-Targeted Enemy
@@ -337,15 +349,35 @@ export class Game {
     const parent = this.dom.canvas?.parentElement;
     const w = Math.max(1, parent?.clientWidth || window.innerWidth);
     const h = Math.max(1, parent?.clientHeight || window.innerHeight);
+    this._viewW = w;
+    this._viewH = h;
+    this.vfx?.setViewportSize?.(w, h);
+    this.controls?.refreshLayout?.();
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.fastMode ? 1.0 : this.isMobile ? 1.15 : 1.5));
+    const maxDpr = this.fastMode ? 1.0 : this.isMobile ? 1.0 : 1.25;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr) * this.resScale);
     this.renderer.setSize(w, h, false);
   }
 
   setGraphicsFast(fast) {
     this.fastMode = Boolean(fast);
-    this.renderer.shadowMap.enabled = !this.fastMode;
+    const shadowsOn = !this.isMobile && !this.fastMode;
+    this.renderer.shadowMap.enabled = shadowsOn;
+    if (shadowsOn) {
+      this.renderer.shadowMap.needsUpdate = true;
+    }
+    const useContact = !shadowsOn;
+    if (this.player?.contactShadow) this.player.contactShadow.visible = useContact;
+    if (this.player?.companion?.contactShadow) this.player.companion.contactShadow.visible = useContact;
+    if (this.enemies?.enemies) {
+      for (const e of this.enemies.enemies) {
+        if (e.contactShadow) e.contactShadow.visible = useContact && e.isAlive();
+      }
+    }
+    if (this.enemies?.voidKing?.contactShadow) {
+      this.enemies.voidKing.contactShadow.visible = useContact && this.enemies.voidKing.isAlive();
+    }
     this.world.setQuality(this.fastMode);
     this.vfx.setQuality(this.fastMode);
     this.resize();
@@ -357,16 +389,17 @@ export class Game {
   _trackAutoPerfScaler(rawDt) {
     if (this.fastMode || rawDt <= 0 || rawDt > 0.12) return;
     this.perfAvgDt = this.perfAvgDt * 0.94 + rawDt * 0.06;
-    if (this.perfAvgDt > 1 / 42) {
+    if (this.perfAvgDt > 1 / 48) {
       this.lowFpsTimer += rawDt;
-      if (this.lowFpsTimer >= 2.0) {
+      if (this.lowFpsTimer >= 1.8) {
         this.lowFpsTimer = 0;
         if (this.perfTier === 0) {
           this.perfTier = 1;
+          this.resScale = 0.85;
           this.world.setShadowResolution(512);
           this.world.setAmbientDensity(0.5);
           this.vfx.setParticleScale(0.6);
-          this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.isMobile ? 1.0 : 1.25));
+          this.resize();
           this.showBanner('⚡ AUTO-SCALED FOR 60 FPS', 'gold');
         } else if (this.perfTier === 1) {
           this.perfTier = 2;
@@ -374,7 +407,7 @@ export class Game {
           this.showBanner('⚡ PERFORMANCE MODE ACTIVE · 60 FPS', 'gold');
         }
       }
-    } else if (this.perfAvgDt < 1 / 52) {
+    } else if (this.perfAvgDt < 1 / 54) {
       this.lowFpsTimer = Math.max(0, this.lowFpsTimer - rawDt * 0.5);
     }
   }
@@ -481,6 +514,11 @@ export class Game {
     this.dom.upgradeDrawer?.classList.add('hidden');
     this.dom.damageArc?.classList.remove('active');
     this.dom.hud?.classList.remove('hidden');
+
+    this._hudCache = {};
+    this._hudAccum = 0.12;
+    this._radarAccum = 0.12;
+    this.controls?.refreshLayout?.();
 
     if (this.dom.killFeed) this.dom.killFeed.innerHTML = '';
     this._updateUpgradeUI();
@@ -1566,19 +1604,29 @@ export class Game {
       return;
     }
 
-    // Update VFX, Enemy Floating Bars, HUD & Mini-Map Radar
+    // Update VFX, Enemy Floating Bars, Throttled HUD & 10 Hz Mini-Map Radar
     this.vfx.update(dt, this.camera);
-    const viewW = this.dom.canvas?.clientWidth || window.innerWidth;
-    const viewH = this.dom.canvas?.clientHeight || window.innerHeight;
-    this.enemies.updateHudProjections(this.camera, viewW, viewH);
+    this.enemies.updateHudProjections(this.camera, this._viewW, this._viewH);
     this._updateHUD(rawDt);
-    this._drawMiniMap();
+
+    this._radarAccum += rawDt;
+    if (this._radarAccum >= 0.1) {
+      this._radarAccum = 0;
+      this._drawMiniMap();
+    }
+
+    if (this.renderer.shadowMap.enabled) {
+      this._shadowFrame = (this._shadowFrame + 1) % 3;
+      if (this._shadowFrame === 0) {
+        this.renderer.shadowMap.needsUpdate = true;
+      }
+    }
 
     this.renderer.render(this.scene, this.camera);
   }
 
   _updateTPSCamera(dt, isExecuteZoom) {
-    const aspect = this.camera.aspect || (window.innerWidth / Math.max(1, window.innerHeight));
+    const aspect = this.camera.aspect || (this._viewW / Math.max(1, this._viewH));
     const portraitBlend = THREE.MathUtils.clamp((1.0 - aspect) * 2.2, 0, 1);
     const targetFov = isExecuteZoom ? 48 : 56 + portraitBlend * 12;
     const targetDist = isExecuteZoom ? 3.2 : aspect < 1 ? 5.15 : 4.35;
@@ -1632,6 +1680,8 @@ export class Game {
   }
 
   _updateHUD(dt) {
+    const c = this._hudCache;
+
     if (this.bannerTimer > 0) {
       this.bannerTimer -= dt;
       if (this.bannerTimer <= 0 && this.dom.centerBanner) {
@@ -1655,12 +1705,20 @@ export class Game {
 
     if (this.damageFlashTimer > 0) {
       this.damageFlashTimer -= dt;
-      this.dom.damageVignette?.classList.add('active');
-    } else {
+      if (!c.damageFlash) {
+        c.damageFlash = true;
+        this.dom.damageVignette?.classList.add('active');
+      }
+    } else if (c.damageFlash !== false) {
+      c.damageFlash = false;
       this.dom.damageVignette?.classList.remove('active');
     }
 
-    this.dom.feverVignette?.classList.toggle('active', this.player.feverTimer > 0);
+    const feverOn = this.player.feverTimer > 0;
+    if (c.feverOn !== feverOn) {
+      c.feverOn = feverOn;
+      this.dom.feverVignette?.classList.toggle('active', feverOn);
+    }
 
     if (this.damageArcTimer > 0) {
       this.damageArcTimer -= dt;
@@ -1670,17 +1728,72 @@ export class Game {
     }
 
     if (this.dom.crosshair) {
-      this.dom.crosshair.classList.toggle('on-target', this.crosshairOnTarget);
-      this.dom.crosshair.classList.toggle('moving', this.player.isMoving);
+      if (c.onTarget !== this.crosshairOnTarget) {
+        c.onTarget = this.crosshairOnTarget;
+        this.dom.crosshair.classList.toggle('on-target', this.crosshairOnTarget);
+      }
+      if (c.isMoving !== this.player.isMoving) {
+        c.isMoving = this.player.isMoving;
+        this.dom.crosshair.classList.toggle('moving', this.player.isMoving);
+      }
     }
 
-    // Top-left stats
-    if (this.dom.waveCount) this.dom.waveCount.textContent = `${this.wave}/${this.maxStage}`;
-    if (this.dom.aliveCount) this.dom.aliveCount.textContent = String(this.enemies.getAliveCount());
-    if (this.dom.killsCount) this.dom.killsCount.textContent = String(this.kills);
-    if (this.dom.shardsCount) this.dom.shardsCount.textContent = String(this.armory.shards);
+    // Immediate tactile button highlight flags (dirty-checked)
+    const counterReady = this.player.counterReady;
+    if (c.counterReady !== counterReady) {
+      c.counterReady = counterReady;
+      this.dom.controls.btnAttack?.classList.toggle('counter-ready', counterReady);
+      if (this.dom.attackBtnLabel) {
+        this.dom.attackBtnLabel.textContent = counterReady ? 'COUNTER!' : 'ATTACK';
+      }
+    }
 
-    // Active Buff Pills (including Fever Overdrive, Super Weapons, God Slayer Ultimate, War Cry & Weapon Gems)
+    const ultReady = (this.player.ultCharge || 0) >= (this.player.maxUltCharge || 100);
+    if (c.ultReady !== ultReady) {
+      c.ultReady = ultReady;
+      this.dom.controls.btnUltimate?.classList.toggle('ready', ultReady);
+    }
+
+    const execReady = Boolean(this.executeTarget);
+    if (c.execReady !== execReady) {
+      c.execReady = execReady;
+      this.dom.controls.btnExecute?.classList.toggle('ready', execReady);
+    }
+
+    const slot = this.player.activeSlot;
+    if (c.activeSlot !== slot) {
+      c.activeSlot = slot;
+      this.dom.controls.slot1?.classList.toggle('active', slot === 1);
+      this.dom.controls.slot2?.classList.toggle('active', slot === 2);
+      this.dom.controls.slot3?.classList.toggle('active', slot === 3);
+    }
+
+    // Throttle numeric / text / bar / buff-pill DOM writes to 10 Hz with strict dirty-checking
+    this._hudAccum += dt;
+    if (this._hudAccum < 0.1) return;
+    this._hudAccum = 0;
+
+    // Top-left stats
+    const waveStr = `${this.wave}/${this.maxStage}`;
+    if (this.dom.waveCount && c.waveStr !== waveStr) {
+      c.waveStr = waveStr;
+      this.dom.waveCount.textContent = waveStr;
+    }
+    const aliveNum = this.enemies.getAliveCount();
+    if (this.dom.aliveCount && c.aliveNum !== aliveNum) {
+      c.aliveNum = aliveNum;
+      this.dom.aliveCount.textContent = String(aliveNum);
+    }
+    if (this.dom.killsCount && c.killsNum !== this.kills) {
+      c.killsNum = this.kills;
+      this.dom.killsCount.textContent = String(this.kills);
+    }
+    if (this.dom.shardsCount && c.shardsNum !== this.armory.shards) {
+      c.shardsNum = this.armory.shards;
+      this.dom.shardsCount.textContent = String(this.armory.shards);
+    }
+
+    // Active Buff Pills (rebuilt only when content string changes)
     if (this.dom.buffBar) {
       const pills = [];
       if (this.player.feverTimer > 0) pills.push(`<span class="buff-pill fever">🔥 FEVER OVERDRIVE ${Math.ceil(this.player.feverTimer)}s</span>`);
@@ -1701,95 +1814,159 @@ export class Game {
       if (this.player.swiftnessTimer > 0) pills.push(`<span class="buff-pill">💨 SWIFT ${Math.ceil(this.player.swiftnessTimer)}s</span>`);
       if (this.player.furyTimer > 0) pills.push(`<span class="buff-pill fury">🔥 FURY ${Math.ceil(this.player.furyTimer)}s</span>`);
       if (this.player.vitalityBuffTimer > 0) pills.push(`<span class="buff-pill vitality">💚 VITALITY ${Math.ceil(this.player.vitalityBuffTimer)}s</span>`);
-      this.dom.buffBar.innerHTML = pills.join('');
+      const buffHtml = pills.join('');
+      if (c.buffHtml !== buffHtml) {
+        c.buffHtml = buffHtml;
+        this.dom.buffBar.innerHTML = buffHtml;
+      }
     }
 
     // HP & Armor Bars
-    if (this.dom.hpFill) {
-      this.dom.hpFill.style.width = `${Math.max(0, (this.player.hp / this.player.maxHp) * 100)}%`;
+    const hpPct = Math.max(0, Math.round((this.player.hp / this.player.maxHp) * 1000) / 10);
+    if (this.dom.hpFill && c.hpPct !== hpPct) {
+      c.hpPct = hpPct;
+      this.dom.hpFill.style.width = `${hpPct}%`;
     }
-    if (this.dom.hpText) {
-      this.dom.hpText.textContent = `${Math.ceil(this.player.hp)} / ${this.player.maxHp}`;
+    const hpStr = `${Math.ceil(this.player.hp)} / ${this.player.maxHp}`;
+    if (this.dom.hpText && c.hpStr !== hpStr) {
+      c.hpStr = hpStr;
+      this.dom.hpText.textContent = hpStr;
     }
+
+    const armorPct = this.player.maxArmor > 0
+      ? Math.max(0, Math.round((this.player.armor / this.player.maxArmor) * 1000) / 10)
+      : 0;
     if (this.dom.armorFill) {
-      const armorPct = this.player.maxArmor > 0 ? (this.player.armor / this.player.maxArmor) * 100 : 0;
-      this.dom.armorFill.style.width = `${Math.max(0, armorPct)}%`;
-      this.dom.armorFill.className = `armor-fill lv${this.player.armorLevel}`;
+      if (c.armorPct !== armorPct) {
+        c.armorPct = armorPct;
+        this.dom.armorFill.style.width = `${armorPct}%`;
+      }
+      if (c.armorLv !== this.player.armorLevel) {
+        c.armorLv = this.player.armorLevel;
+        this.dom.armorFill.className = `armor-fill lv${this.player.armorLevel}`;
+      }
     }
-    if (this.dom.armorTag) {
-      this.dom.armorTag.textContent =
-        this.player.maxArmor > 0 ? `SHIELD ${Math.ceil(this.player.armor)} / ${this.player.maxArmor}` : 'NO VEST';
+    const armorStr = this.player.maxArmor > 0
+      ? `SHIELD ${Math.ceil(this.player.armor)} / ${this.player.maxArmor}`
+      : 'NO VEST';
+    if (this.dom.armorTag && c.armorStr !== armorStr) {
+      c.armorStr = armorStr;
+      this.dom.armorTag.textContent = armorStr;
     }
-    if (this.dom.medkitCount) {
+    if (this.dom.medkitCount && c.medkits !== this.player.medkits) {
+      c.medkits = this.player.medkits;
       this.dom.medkitCount.textContent = String(this.player.medkits);
     }
 
-    // Counter-Ready Gold Attack Button State
-    const counterReady = this.player.counterReady;
-    this.dom.controls.btnAttack?.classList.toggle('counter-ready', counterReady);
-    if (this.dom.attackBtnLabel) {
-      this.dom.attackBtnLabel.textContent = counterReady ? 'COUNTER!' : 'ATTACK';
-    }
-
-    // Skill Cooldowns & Execute Prompt
+    // Skill Cooldowns
     if (this.dom.heavyCd) {
       const cd = this.player.heavyCooldown;
-      this.dom.heavyCd.classList.toggle('hidden', cd <= 0.05);
-      if (cd > 0.05) this.dom.heavyCd.textContent = cd.toFixed(1);
+      const hidden = cd <= 0.05;
+      if (c.heavyHidden !== hidden) {
+        c.heavyHidden = hidden;
+        this.dom.heavyCd.classList.toggle('hidden', hidden);
+      }
+      if (!hidden) {
+        const str = cd.toFixed(1);
+        if (c.heavyStr !== str) {
+          c.heavyStr = str;
+          this.dom.heavyCd.textContent = str;
+        }
+      }
     }
     if (this.dom.pounceCd) {
       const cd = this.player.pounceCooldown;
-      this.dom.pounceCd.classList.toggle('hidden', cd <= 0.05);
-      if (cd > 0.05) this.dom.pounceCd.textContent = cd.toFixed(1);
+      const hidden = cd <= 0.05;
+      if (c.pounceHidden !== hidden) {
+        c.pounceHidden = hidden;
+        this.dom.pounceCd.classList.toggle('hidden', hidden);
+      }
+      if (!hidden) {
+        const str = cd.toFixed(1);
+        if (c.pounceStr !== str) {
+          c.pounceStr = str;
+          this.dom.pounceCd.textContent = str;
+        }
+      }
     }
     if (this.dom.grappleCd) {
       const gcd = this.player.grappleCooldown || 0;
-      this.dom.grappleCd.classList.toggle('hidden', gcd <= 0.05);
-      if (gcd > 0.05) this.dom.grappleCd.textContent = gcd.toFixed(1);
+      const hidden = gcd <= 0.05;
+      if (c.grappleHidden !== hidden) {
+        c.grappleHidden = hidden;
+        this.dom.grappleCd.classList.toggle('hidden', hidden);
+      }
+      if (!hidden) {
+        const str = gcd.toFixed(1);
+        if (c.grappleStr !== str) {
+          c.grappleStr = str;
+          this.dom.grappleCd.textContent = str;
+        }
+      }
     }
     if (this.dom.petLevelBadge) {
       const petLv = this.player.companion?.level || 1;
-      this.dom.petLevelBadge.textContent = petLv >= 5 ? '🐾 MAX LV.5' : `🐾 LV.${petLv}`;
-      this.dom.petLevelBadge.classList.toggle('evolved', petLv >= 3);
+      if (c.petLv !== petLv) {
+        c.petLv = petLv;
+        this.dom.petLevelBadge.textContent = petLv >= 5 ? '🐾 MAX LV.5' : `🐾 LV.${petLv}`;
+        this.dom.petLevelBadge.classList.toggle('evolved', petLv >= 3);
+      }
     }
     if (this.dom.warCryCd) {
       const cd = this.player.warCryCooldown;
-      this.dom.warCryCd.classList.toggle('hidden', cd <= 0.05);
-      if (cd > 0.05) this.dom.warCryCd.textContent = Math.ceil(cd).toString();
+      const hidden = cd <= 0.05;
+      if (c.warCryHidden !== hidden) {
+        c.warCryHidden = hidden;
+        this.dom.warCryCd.classList.toggle('hidden', hidden);
+      }
+      if (!hidden) {
+        const str = Math.ceil(cd).toString();
+        if (c.warCryStr !== str) {
+          c.warCryStr = str;
+          this.dom.warCryCd.textContent = str;
+        }
+      }
     }
-    const ultReady = (this.player.ultCharge || 0) >= (this.player.maxUltCharge || 100);
-    this.dom.controls.btnUltimate?.classList.toggle('ready', ultReady);
-    if (this.dom.ultPct) {
-      this.dom.ultPct.textContent = `${Math.floor(this.player.ultCharge || 0)}%`;
+    const ultNum = Math.floor(this.player.ultCharge || 0);
+    if (this.dom.ultPct && c.ultNum !== ultNum) {
+      c.ultNum = ultNum;
+      this.dom.ultPct.textContent = `${ultNum}%`;
     }
-    this.dom.controls.btnExecute?.classList.toggle('ready', Boolean(this.executeTarget));
 
-    // 3 Weapon Slot Cards
-    const slot = this.player.activeSlot;
-    this.dom.controls.slot1?.classList.toggle('active', slot === 1);
-    this.dom.controls.slot2?.classList.toggle('active', slot === 2);
-    this.dom.controls.slot3?.classList.toggle('active', slot === 3);
-
-    if (this.dom.slot1Ammo) {
-      this.dom.slot1Ammo.textContent = `LV.${this.player.weaponTier} 4-HIT`;
+    // 3 Weapon Slot Cards Sublabels
+    const slot1Str = `LV.${this.player.weaponTier} 4-HIT`;
+    if (this.dom.slot1Ammo && c.slot1Str !== slot1Str) {
+      c.slot1Str = slot1Str;
+      this.dom.slot1Ammo.textContent = slot1Str;
     }
-    if (this.dom.slot2Sub) {
-      this.dom.slot2Sub.textContent = this.player.axeState === 'held' ? `LV.${this.player.weaponTier} AXE` : 'RECALL';
+    const slot2Str = this.player.axeState === 'held' ? `LV.${this.player.weaponTier} AXE` : 'RECALL';
+    if (this.dom.slot2Sub && c.slot2Str !== slot2Str) {
+      c.slot2Str = slot2Str;
+      this.dom.slot2Sub.textContent = slot2Str;
     }
-    if (this.dom.slot3Sub) {
-      this.dom.slot3Sub.textContent = `LV.${this.player.weaponTier} DUAL`;
+    const slot3Str = `LV.${this.player.weaponTier} DUAL`;
+    if (this.dom.slot3Sub && c.slot3Str !== slot3Str) {
+      c.slot3Str = slot3Str;
+      this.dom.slot3Sub.textContent = slot3Str;
     }
 
     // Active Boss Bar (Void King or Region Boss / Mini-Boss)
     const boss = this.enemies.getActiveBoss();
-    if (boss && boss.isAlive()) {
-      this.dom.bossHud?.classList.remove('hidden');
-      if (this.dom.bossName) this.dom.bossName.textContent = boss.name;
-      if (this.dom.bossHpFill) {
-        this.dom.bossHpFill.style.width = `${Math.max(0, (boss.hp / boss.maxHp) * 100)}%`;
+    const bossVis = Boolean(boss && boss.isAlive());
+    if (c.bossVis !== bossVis) {
+      c.bossVis = bossVis;
+      this.dom.bossHud?.classList.toggle('hidden', !bossVis);
+    }
+    if (bossVis) {
+      if (this.dom.bossName && c.bossName !== boss.name) {
+        c.bossName = boss.name;
+        this.dom.bossName.textContent = boss.name;
       }
-    } else {
-      this.dom.bossHud?.classList.add('hidden');
+      const bossPct = Math.max(0, Math.round((boss.hp / boss.maxHp) * 1000) / 10);
+      if (this.dom.bossHpFill && c.bossPct !== bossPct) {
+        c.bossPct = bossPct;
+        this.dom.bossHpFill.style.width = `${bossPct}%`;
+      }
     }
   }
 

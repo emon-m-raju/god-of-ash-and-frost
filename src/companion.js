@@ -2,6 +2,15 @@ import * as THREE from 'three';
 import { getPantherFurMaps, getEyeTexture } from './textures.js';
 
 const _cmpTmp = new THREE.Vector3();
+const _cmpFollow = new THREE.Vector3();
+const _cmpContactGeo = new THREE.CircleGeometry(0.58, 10);
+_cmpContactGeo.rotateX(-Math.PI / 2);
+const _cmpContactMat = new THREE.MeshBasicMaterial({
+  color: 0x09120e,
+  transparent: true,
+  opacity: 0.4,
+  depthWrite: false
+});
 
 function shortestAngleDiff(current, target) {
   let diff = (target - current) % (Math.PI * 2);
@@ -17,13 +26,19 @@ function shortestAngleDiff(current, target) {
  *  - Surges into a 3-claw Multi-Claw Frenzy whenever Shadow Pounce is activated.
  */
 export class ShadowPantherCompanion {
-  constructor(scene, vfx, audio) {
+  constructor(scene, vfx, audio, isMobile = false) {
     this.scene = scene;
     this.vfx = vfx;
     this.audio = audio;
+    this.isMobile = Boolean(isMobile);
 
     this.root = new THREE.Group();
     scene.add(this.root);
+
+    this.contactShadow = new THREE.Mesh(_cmpContactGeo, _cmpContactMat);
+    this.contactShadow.position.y = 0.025;
+    this.contactShadow.visible = this.isMobile;
+    this.root.add(this.contactShadow);
 
     this.visual = new THREE.Group();
     this.root.add(this.visual);
@@ -88,18 +103,20 @@ export class ShadowPantherCompanion {
     });
     this.auraShellMat = auraShellMat;
     const eyeBallMat = new THREE.MeshBasicMaterial({ map: getEyeTexture(0x28f5ff) });
-    const corneaMat = new THREE.MeshPhysicalMaterial({
-      color: 0xffffff,
-      transparent: true,
-      opacity: 0.25,
-      roughness: 0.04,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.04
-    });
+    const corneaMat = this.isMobile
+      ? new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.2 })
+      : new THREE.MeshPhysicalMaterial({
+          color: 0xffffff,
+          transparent: true,
+          opacity: 0.25,
+          roughness: 0.04,
+          clearcoat: 1.0,
+          clearcoatRoughness: 0.04
+        });
 
     const castObj = (o) => {
-      o.castShadow = true;
-      o.receiveShadow = true;
+      o.castShadow = !this.isMobile;
+      o.receiveShadow = !this.isMobile;
       return o;
     };
 
@@ -119,7 +136,7 @@ export class ShadowPantherCompanion {
       new THREE.Vector2(0.135, 0.56),  // Neck base
       new THREE.Vector2(0.001, 0.58)
     ];
-    const bodyGeo = new THREE.LatheGeometry(bodyPts, 18);
+    const bodyGeo = new THREE.LatheGeometry(bodyPts, this.isMobile ? 10 : 12);
     bodyGeo.rotateX(-Math.PI / 2); // Map +Y axis forward toward -Z!
 
     const body = castObj(new THREE.Mesh(bodyGeo, furMat));
@@ -239,6 +256,8 @@ export class ShadowPantherCompanion {
     };
     const upperLegGeo = makePantherLegGeo(0.075, 0.052, 0.28);
     const lowerLegGeo = makePantherLegGeo(0.050, 0.036, 0.27);
+    const pawGeo = new THREE.SphereGeometry(0.058, 8, 6);
+    const clawGeo = new THREE.ConeGeometry(0.008, 0.038, 4);
 
     this.limbs = [];
     const legOffsets = [
@@ -258,13 +277,13 @@ export class ShadowPantherCompanion {
       hip.add(knee);
       knee.add(castObj(new THREE.Mesh(lowerLegGeo, furMat)));
 
-      const paw = castObj(new THREE.Mesh(new THREE.SphereGeometry(0.058, 10, 8), furMat));
+      const paw = castObj(new THREE.Mesh(pawGeo, furMat));
       paw.scale.set(0.95, 0.52, 1.35);
       paw.position.set(0, -0.27, -0.03);
       knee.add(paw);
 
       for (const cx of [-0.022, 0, 0.022]) {
-        const claw = new THREE.Mesh(new THREE.ConeGeometry(0.008, 0.038, 4), clawMat);
+        const claw = new THREE.Mesh(clawGeo, clawMat);
         claw.rotation.x = -Math.PI * 0.42;
         claw.position.set(cx, -0.275, -0.095);
         knee.add(claw);
@@ -395,12 +414,12 @@ export class ShadowPantherCompanion {
   triggerRoar() {
     this.roarTimer = 0.85;
     this.vfx.spawnRing(this.root.position, { color: 0xffd24a, startScale: 0.3, endScale: 2.8, duration: 0.35 });
-    this.vfx.spawnBurst(this.root.position.clone().add(new THREE.Vector3(0, 0.9, 0)), 14, 'gold', 6.5);
+    this.vfx.spawnBurst(_cmpTmp.set(this.root.position.x, this.root.position.y + 0.9, this.root.position.z), 14, 'gold', 6.5);
   }
 
   triggerLaunchJump() {
     this.state = 'follow';
-    this.vfx.spawnBurst(this.root.position.clone().add(new THREE.Vector3(0, 0.5, 0)), 10, 'cyan', 5.5);
+    this.vfx.spawnBurst(_cmpTmp.set(this.root.position.x, this.root.position.y + 0.5, this.root.position.z), 10, 'cyan', 5.5);
   }
 
   poseVictory(elapsed, daisPos) {
@@ -443,7 +462,7 @@ export class ShadowPantherCompanion {
     const rightZ = -Math.sin(yaw);
     const backX = Math.sin(yaw);
     const backZ = Math.cos(yaw);
-    return new THREE.Vector3(
+    return _cmpFollow.set(
       player.position.x - rightX * 1.55 + backX * 1.15,
       0,
       player.position.z - rightZ * 1.55 + backZ * 1.15
@@ -475,7 +494,7 @@ export class ShadowPantherCompanion {
       this.visual.position.y = Math.sin(t * Math.PI) * 1.45;
       this.visual.rotation.x = Math.cos(t * Math.PI) * 0.25;
       if (Math.random() < 0.8) {
-        this.vfx.spawnBurst(this.root.position.clone().add(new THREE.Vector3(0, 0.7, 0)), 2, 'cyan', 4.5, 4);
+        this.vfx.spawnBurst(_cmpTmp.set(this.root.position.x, this.root.position.y + 0.7, this.root.position.z), 2, 'cyan', 4.5, 4);
       }
       if (t >= 1) {
         this.state = 'frenzy_claw';
@@ -508,7 +527,7 @@ export class ShadowPantherCompanion {
 
         const isFinalClaw = this.frenzyStrikesLeft === 0;
         this.vfx.spawnSlashArc(this.root.position, this.yaw, isFinalClaw ? 0.24 : -0.22, isFinalClaw ? 0xffd24a : 0x28f5ff, 1.75, this.frenzyStrikesLeft % 2 === 0);
-        this.vfx.spawnBurst(this.root.position.clone().add(new THREE.Vector3(0, 0.85, 0)), 12, 'cyan', 7.5);
+        this.vfx.spawnBurst(_cmpTmp.set(this.root.position.x, this.root.position.y + 0.85, this.root.position.z), 12, 'cyan', 7.5);
         this.audio.playBladeClang?.();
 
         const baseClawDmg = (isFinalClaw ? 142 : 92) * this.getDamageMultiplier() * (player.dmgMult || 1) * (player.pounceDmgMult || 1) * (1 + ((player.weaponTier || 1) - 1) * 0.2);

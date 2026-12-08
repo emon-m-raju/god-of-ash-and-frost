@@ -62,6 +62,17 @@ export class Controls {
     this._bindTouchCamera();
     this._bindVirtualJoystick();
     this._bindButtons();
+    requestAnimationFrame(() => this._cacheJoystickBounds());
+  }
+
+  _cacheJoystickBounds() {
+    const zone = this.ui.joystickZone;
+    if (!zone) return;
+    const rect = zone.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) {
+      this.joyOriginX = rect.left + rect.width / 2;
+      this.joyOriginY = rect.top + rect.height / 2;
+    }
   }
 
   setSensitivity(val) {
@@ -256,9 +267,9 @@ export class Controls {
       const t = e.changedTouches[0];
       if (!t) return;
       this.joyTouchId = t.identifier;
-      const rect = zone.getBoundingClientRect();
-      this.joyOriginX = rect.left + rect.width / 2;
-      this.joyOriginY = rect.top + rect.height / 2;
+      if (!this.joyOriginX && !this.joyOriginY) {
+        this._cacheJoystickBounds();
+      }
       updateStick(t.clientX, t.clientY);
     }, { passive: false });
 
@@ -477,12 +488,7 @@ export class Controls {
       this.ui.joystickKnob.style.transform = 'translate3d(0px, 0px, 0)';
     }
     this.ui.sprintLockTag?.classList.remove('active');
-    const zone = this.ui.joystickZone;
-    if (zone) {
-      const rect = zone.getBoundingClientRect();
-      this.joyOriginX = rect.left + rect.width / 2;
-      this.joyOriginY = rect.top + rect.height / 2;
-    }
+    this._cacheJoystickBounds();
   }
 
   clearAimToggle() {

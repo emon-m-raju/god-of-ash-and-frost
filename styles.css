@@ -63,10 +63,12 @@ body.camera-dragging #game-canvas {
   width: 44px;
   height: 5px;
   margin-left: -22px;
-  background: rgba(10, 14, 22, 0.72);
+  background: rgba(10, 14, 22, 0.78);
   border: 1px solid rgba(255, 255, 255, 0.35);
   border-radius: 3px;
   overflow: hidden;
+  will-change: transform;
+  transform: translate3d(0, 0, 0);
 }
 
 .enemy-bar-fill {
@@ -95,7 +97,8 @@ body.camera-dragging #game-canvas {
   font-weight: 800;
   letter-spacing: 0.4px;
   text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
-  transform: translate(-50%, -50%);
+  transform: translate3d(0, 0, 0) translate(-50%, -50%);
+  will-change: transform, opacity;
   white-space: nowrap;
 }
 
@@ -116,6 +119,8 @@ body.camera-dragging #game-canvas {
   opacity: 0;
   background: radial-gradient(circle, transparent 58%, rgba(255, 28, 48, 0.52) 100%);
   transition: opacity 0.12s ease;
+  will-change: opacity;
+  transform: translateZ(0);
 }
 
 .damage-vignette.active {
@@ -131,6 +136,8 @@ body.camera-dragging #game-canvas {
   background: radial-gradient(circle, transparent 52%, rgba(255, 198, 40, 0.42) 100%);
   box-shadow: inset 0 0 42px rgba(255, 180, 28, 0.38);
   transition: opacity 0.25s ease;
+  will-change: opacity;
+  transform: translateZ(0);
 }
 
 .fever-vignette.active {
@@ -212,9 +219,8 @@ body.camera-dragging #game-canvas {
   gap: 5px;
   padding: 4px 9px;
   border-radius: 6px;
-  background: rgba(12, 18, 28, 0.68);
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  backdrop-filter: blur(4px);
+  background: rgba(12, 18, 28, 0.84);
+  border: 1px solid rgba(255, 255, 255, 0.24);
   font-size: 11px;
 }
 
@@ -394,12 +400,11 @@ body.camera-dragging #game-canvas {
   padding: 0 10px;
   border-radius: 7px;
   border: 1px solid rgba(255, 255, 255, 0.28);
-  background: rgba(12, 18, 28, 0.66);
+  background: rgba(12, 18, 28, 0.84);
   color: #f4f8fc;
   font-size: 11px;
   font-weight: 800;
   cursor: pointer;
-  backdrop-filter: blur(4px);
 }
 
 .top-chip:active {
@@ -457,6 +462,7 @@ body.camera-dragging #game-canvas {
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.14s ease;
+  will-change: transform, opacity;
   z-index: 15;
 }
 
@@ -606,6 +612,8 @@ body.camera-dragging #game-canvas {
   border-radius: 50%;
   background: radial-gradient(circle at 35% 35%, rgba(255, 255, 255, 0.92), rgba(205, 220, 238, 0.65));
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+  will-change: transform;
+  transform: translate3d(0, 0, 0);
 }
 
 .sprint-lock-tag {
@@ -833,15 +841,14 @@ body.camera-dragging #game-canvas {
   position: relative;
   padding: 5px 6px;
   border-radius: 7px;
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  background: rgba(12, 18, 28, 0.65);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: rgba(12, 18, 28, 0.84);
   color: #d5e2f0;
   cursor: pointer;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 1px;
-  backdrop-filter: blur(4px);
 }
 
 .weapon-card.active {
@@ -892,7 +899,7 @@ body.camera-dragging #game-canvas {
   position: absolute;
   border-radius: 50%;
   border: 2px solid rgba(255, 255, 255, 0.45);
-  background: rgba(12, 18, 30, 0.72);
+  background: rgba(12, 18, 30, 0.86);
   color: #f6f9fc;
   cursor: pointer;
   display: flex;
@@ -900,9 +907,10 @@ body.camera-dragging #game-canvas {
   align-items: center;
   justify-content: center;
   gap: 1px;
-  backdrop-filter: blur(4px);
   overflow: hidden;
   transition: transform 0.08s ease;
+  will-change: transform;
+  transform: translateZ(0);
 }
 
 .act-btn .btn-main {
@@ -1107,8 +1115,7 @@ body.camera-dragging #game-canvas {
   position: fixed;
   inset: 0;
   z-index: 25;
-  background: rgba(8, 14, 24, 0.58);
-  backdrop-filter: blur(5px);
+  background: rgba(8, 14, 24, 0.76);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1243,8 +1250,7 @@ body.camera-dragging #game-canvas {
   position: fixed;
   inset: 0;
   z-index: 30;
-  background: rgba(10, 18, 28, 0.56);
-  backdrop-filter: blur(5px);
+  background: rgba(10, 18, 28, 0.74);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1628,8 +1634,7 @@ body.camera-dragging #game-canvas {
 .black-end-content.podium-card {
   text-align: center;
   width: min(500px, 95vw);
-  background: rgba(12, 19, 32, 0.88);
-  backdrop-filter: blur(8px);
+  background: rgba(12, 19, 32, 0.92);
   border: 1.5px solid rgba(255, 212, 74, 0.58);
   border-radius: 16px;
   padding: 14px 18px;

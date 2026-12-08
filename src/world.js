@@ -3,6 +3,45 @@ import * as THREE from 'three';
 export const ISLAND_RADIUS = 68;
 const _tmpP = new THREE.Vector3();
 const _tmpC = new THREE.Vector3();
+const _moteDummy = new THREE.Object3D();
+
+function mergeStaticGeos(geos) {
+  if (!geos || geos.length === 0) return new THREE.BufferGeometry();
+  const normalized = [];
+  let totalVerts = 0;
+  for (let i = 0; i < geos.length; i++) {
+    const raw = geos[i];
+    const g = raw.index ? raw.toNonIndexed() : raw;
+    if (!g.attributes.normal) g.computeVertexNormals();
+    const count = g.attributes.position.count;
+    totalVerts += count;
+    normalized.push(g);
+    if (g !== raw) raw.dispose?.();
+  }
+  const posArr = new Float32Array(totalVerts * 3);
+  const normArr = new Float32Array(totalVerts * 3);
+  const uvArr = new Float32Array(totalVerts * 2);
+  let offset3 = 0;
+  let offset2 = 0;
+  for (let i = 0; i < normalized.length; i++) {
+    const g = normalized[i];
+    const p = g.attributes.position.array;
+    const n = g.attributes.normal.array;
+    posArr.set(p, offset3);
+    normArr.set(n, offset3);
+    if (g.attributes.uv) {
+      uvArr.set(g.attributes.uv.array, offset2);
+    }
+    offset3 += p.length;
+    offset2 += g.attributes.position.count * 2;
+    g.dispose?.();
+  }
+  const merged = new THREE.BufferGeometry();
+  merged.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
+  merged.setAttribute('normal', new THREE.BufferAttribute(normArr, 3));
+  merged.setAttribute('uv', new THREE.BufferAttribute(uvArr, 2));
+  return merged;
+}
 
 /**
  * Bright Golden-Daylight Free Fire / PUBG-inspired Battleground Island:
@@ -13,8 +52,9 @@ const _tmpC = new THREE.Vector3();
  * - Visible glowing shrinking Safe Zone cylindrical wall
  */
 export class BattlegroundWorld {
-  constructor(scene) {
+  constructor(scene, isMobile = false) {
     this.scene = scene;
+    this.isMobile = Boolean(isMobile);
     this.root = new THREE.Group();
     scene.add(this.root);
 
@@ -28,9 +68,13 @@ export class BattlegroundWorld {
     this.barrels = [];
     this.totems = [];
     this.launchPads = [];
-    this.foliageClusters = [];
+    this.crownInstanced = null;
+    this.crownMatrices = [];
+    this.crownPhases = [];
     this.birds = [];
-    this.dustMotes = [];
+    this.moteInstanced = null;
+    this.moteData = [];
+    this.moteCountMax = this.isMobile ? 20 : 40;
     this.waterRipples = [];
     this.ambientDensity = 1.0;
     this.zoneEnabled = true;
@@ -56,7 +100,7 @@ export class BattlegroundWorld {
 
   _buildDaylightSkyAndSun() {
     // 1. Vibrant Clear Blue Daylight Sky Dome
-    const skyGeo = new THREE.SphereGeometry(260, 24, 16);
+    const skyGeo = new THREE.SphereGeometry(260, 14, 10);
     const pos = skyGeo.attributes.position;
     const colors = new Float32Array(pos.count * 3);
     const cZenith = new THREE.Color(0x2d8cff);
@@ -85,10 +129,8 @@ export class BattlegroundWorld {
 
     this.sunLight = new THREE.DirectionalLight(0xfff1d0, 2.0);
     this.sunLight.position.set(48, 72, 34);
-    this.sunLight.castShadow = true;
-    const isMob = typeof window !== 'undefined' && (/Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || window.innerWidth <= 820);
-    const shRes = isMob ? 512 : 1024;
-    this.sunLight.shadow.mapSize.set(shRes, shRes);
+    this.sunLight.castShadow = !this.isMobile;
+    this.sunLight.shadow.mapSize.set(512, 512);
     this.sunLight.shadow.camera.near = 10;
     this.sunLight.shadow.camera.far = 190;
     const b = 62;
@@ -99,34 +141,40 @@ export class BattlegroundWorld {
     this.sunLight.shadow.bias = -0.0006;
     this.root.add(this.sunLight);
 
-    // 3. Fluffy White Daylight Clouds
+    // 3. Fluffy White Daylight Clouds (1 merged draw call per cloud, low segment count)
     const cloudMat = new THREE.MeshBasicMaterial({
       color: 0xffffff,
       transparent: true,
       opacity: 0.84,
       fog: false
     });
-    for (let i = 0; i < 14; i++) {
-      const cg = new THREE.Group();
-      const ang = (i / 14) * Math.PI * 2;
+    const puffUnitA = new THREE.DodecahedronGeometry(6.5, 0);
+    const puffUnitB = new THREE.DodecahedronGeometry(9.5, 0);
+    const cloudCount = this.isMobile ? 8 : 12;
+    for (let i = 0; i < cloudCount; i++) {
+      const puffs = [];
+      for (let p = 0; p < 3; p++) {
+        const g = (p === 1 ? puffUnitB : puffUnitA).clone();
+        g.scale(1.6, 0.55, 1.1);
+        g.translate((p - 1) * 7.5, p === 1 ? 1.5 : 0, (p % 2) * 2.2);
+        puffs.push(g);
+      }
+      const cg = new THREE.Mesh(mergeStaticGeos(puffs), cloudMat);
+      const ang = (i / cloudCount) * Math.PI * 2;
       const dist = 85 + (i % 3) * 32;
       cg.position.set(Math.cos(ang) * dist, 52 + (i % 4) * 7, Math.sin(ang) * dist);
-      for (let p = 0; p < 3; p++) {
-        const puff = new THREE.Mesh(new THREE.DodecahedronGeometry(6.5 + (p === 1 ? 3 : 0), 1), cloudMat);
-        puff.scale.set(1.6, 0.55, 1.1);
-        puff.position.set((p - 1) * 7.5, p === 1 ? 1.5 : 0, (p % 2) * 2.2);
-        cg.add(puff);
-      }
       this.root.add(cg);
       this.clouds.push({ group: cg, speed: 0.4 + (i % 3) * 0.25 });
     }
+    puffUnitA.dispose();
+    puffUnitB.dispose();
   }
 
   _buildIslandTerrain() {
     // Sparkling Turquoise Ocean surrounding the Battleground Island
     const ocean = new THREE.Mesh(
-      new THREE.CircleGeometry(245, 36),
-      new THREE.MeshStandardMaterial({ color: 0x1b9ce5, roughness: 0.25, metalness: 0.15 })
+      new THREE.CircleGeometry(245, 24),
+      new THREE.MeshLambertMaterial({ color: 0x1b9ce5 })
     );
     ocean.rotation.x = -Math.PI / 2;
     ocean.position.y = -1.6;
@@ -134,34 +182,36 @@ export class BattlegroundWorld {
 
     // Golden Sandy Beach Ring
     const beach = new THREE.Mesh(
-      new THREE.CylinderGeometry(ISLAND_RADIUS + 8, ISLAND_RADIUS + 14, 1.8, 40),
-      new THREE.MeshStandardMaterial({ color: 0xe8cf92, roughness: 0.9 })
+      new THREE.CylinderGeometry(ISLAND_RADIUS + 8, ISLAND_RADIUS + 14, 1.8, 24),
+      new THREE.MeshLambertMaterial({ color: 0xe8cf92 })
     );
     beach.position.y = -0.98;
-    beach.receiveShadow = true;
+    beach.receiveShadow = !this.isMobile;
     this.root.add(beach);
 
-    // Lush Sunlit Grassy Battleground Island Floor (Compact 256x256 Procedural Texture)
+    // Lush Sunlit Grassy Battleground Island Floor (Compact Procedural Texture)
     const c = document.createElement('canvas');
-    c.width = 256;
-    c.height = 256;
+    c.width = this.isMobile ? 128 : 256;
+    c.height = this.isMobile ? 128 : 256;
     const ctx = c.getContext('2d');
+    const texSz = c.width;
     ctx.fillStyle = '#5c9447';
-    ctx.fillRect(0, 0, 256, 256);
-    for (let i = 0; i < 1800; i++) {
-      const x = Math.random() * 256;
-      const y = Math.random() * 256;
+    ctx.fillRect(0, 0, texSz, texSz);
+    const specks = this.isMobile ? 650 : 1600;
+    for (let i = 0; i < specks; i++) {
+      const x = Math.random() * texSz;
+      const y = Math.random() * texSz;
       ctx.fillStyle = Math.random() < 0.5 ? 'rgba(122,174,78,0.34)' : 'rgba(72,118,52,0.34)';
       ctx.fillRect(x, y, 3 + Math.random() * 4, 3 + Math.random() * 4);
     }
     // Dirt crossroads & tactical stone paths
     ctx.strokeStyle = 'rgba(182, 154, 108, 0.55)';
-    ctx.lineWidth = 13;
+    ctx.lineWidth = texSz * 0.05;
     ctx.beginPath();
-    ctx.moveTo(128, 0);
-    ctx.lineTo(128, 256);
-    ctx.moveTo(0, 128);
-    ctx.lineTo(256, 128);
+    ctx.moveTo(texSz * 0.5, 0);
+    ctx.lineTo(texSz * 0.5, texSz);
+    ctx.moveTo(0, texSz * 0.5);
+    ctx.lineTo(texSz, texSz * 0.5);
     ctx.stroke();
 
     const grassTex = new THREE.CanvasTexture(c);
@@ -171,20 +221,18 @@ export class BattlegroundWorld {
     grassTex.colorSpace = THREE.SRGBColorSpace;
 
     const grassMesh = new THREE.Mesh(
-      new THREE.CylinderGeometry(ISLAND_RADIUS + 1.5, ISLAND_RADIUS + 4.5, 1.6, 40),
-      new THREE.MeshStandardMaterial({ map: grassTex, roughness: 0.88, metalness: 0.02 })
+      new THREE.CylinderGeometry(ISLAND_RADIUS + 1.5, ISLAND_RADIUS + 4.5, 1.6, 24),
+      new THREE.MeshLambertMaterial({ map: grassTex })
     );
     grassMesh.position.y = -0.8;
-    grassMesh.receiveShadow = true;
+    grassMesh.receiveShadow = !this.isMobile;
     this.root.add(grassMesh);
   }
 
-  _addBoxObstacle(x, y, z, w, h, d, mat, isLowCover = false) {
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
-    mesh.position.set(x, y + h * 0.5, z);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    this.root.add(mesh);
+  _addMergedBoxObstacle(geoList, x, y, z, w, h, d, isLowCover = false) {
+    const g = new THREE.BoxGeometry(w, h, d);
+    g.translate(x, y + h * 0.5, z);
+    geoList.push(g);
 
     this.colliders.push({
       minX: x - w * 0.5,
@@ -194,41 +242,43 @@ export class BattlegroundWorld {
       height: y + h,
       isLowCover
     });
-    return mesh;
   }
 
   _buildCompoundsAndCover() {
-    const stoneMat = new THREE.MeshStandardMaterial({ color: 0xd9d2c0, roughness: 0.82 });
-    const trimMat = new THREE.MeshStandardMaterial({ color: 0xb08a52, roughness: 0.65 });
-    const woodMat = new THREE.MeshStandardMaterial({ color: 0x8f5b34, roughness: 0.82 });
-    const rockMat = new THREE.MeshStandardMaterial({ color: 0x868c94, roughness: 0.9, flatShading: true });
-    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x6b4628, roughness: 0.88 });
-    const leafMat = new THREE.MeshStandardMaterial({ color: 0x3b8c3b, roughness: 0.8, flatShading: true });
+    const stoneMat = new THREE.MeshLambertMaterial({ color: 0xd9d2c0 });
+    const trimMat = new THREE.MeshLambertMaterial({ color: 0xb08a52 });
+    const woodMat = new THREE.MeshLambertMaterial({ color: 0x8f5b34 });
+    const rockMat = new THREE.MeshLambertMaterial({ color: 0x868c94, flatShading: true });
+    const trunkMat = new THREE.MeshLambertMaterial({ color: 0x6b4628 });
+    const leafMat = new THREE.MeshLambertMaterial({ color: 0x3b8c3b, flatShading: true });
 
-    // 1. Central Ancient Sun-Temple Compound (Open Archways so players fight cleanly inside & out)
+    const stoneGeos = [];
+    const trimGeos = [];
+    const woodGeos = [];
+    const rockGeos = [];
+    const trunkGeos = [];
+    const crownSpecs = [];
+
+    // 1. Central Ancient Sun-Temple Compound
     const templeCols = [
       [-8, -8], [8, -8], [-8, 8], [8, 8],
       [-8, 0], [8, 0]
     ];
     for (const [cx, cz] of templeCols) {
-      this._addBoxObstacle(cx, 0, cz, 1.5, 6.2, 1.5, stoneMat, false);
+      this._addMergedBoxObstacle(stoneGeos, cx, 0, cz, 1.5, 6.2, 1.5, false);
     }
-    // Overhead Stone Architraves (non-blocking overhead!)
-    const beamL = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.9, 17.5), trimMat);
-    beamL.position.set(-8, 6.6, 0);
-    beamL.castShadow = true;
-    this.root.add(beamL);
-    const beamR = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.9, 17.5), trimMat);
-    beamR.position.set(8, 6.6, 0);
-    beamR.castShadow = true;
-    this.root.add(beamR);
+    for (const bx of [-8, 8]) {
+      const bg = new THREE.BoxGeometry(1.7, 0.9, 17.5);
+      bg.translate(bx, 6.6, 0);
+      trimGeos.push(bg);
+    }
 
-    // Tactical Low Cover Walls inside & around the Central Temple (perfect for Crouch / Peek!)
-    this._addBoxObstacle(0, 0, -5.5, 4.6, 1.25, 0.85, stoneMat, true);
-    this._addBoxObstacle(0, 0, 5.5, 4.6, 1.25, 0.85, stoneMat, true);
+    // Tactical Low Cover Walls inside & around the Central Temple
+    this._addMergedBoxObstacle(stoneGeos, 0, 0, -5.5, 4.6, 1.25, 0.85, true);
+    this._addMergedBoxObstacle(stoneGeos, 0, 0, 5.5, 4.6, 1.25, 0.85, true);
     this.lootSpawns.push(new THREE.Vector3(0, 0, 0), new THREE.Vector3(-5, 0, -4), new THREE.Vector3(5, 0, 4));
 
-    // 2. Four Cardinal Ruined Watchtower Compounds & Wooden Bridges (North, South, East, West)
+    // 2. Four Cardinal Ruined Watchtower Compounds & Wooden Bridges
     const compounds = [
       { x: 0, z: -34 },
       { x: 0, z: 34 },
@@ -236,20 +286,16 @@ export class BattlegroundWorld {
       { x: 34, z: 0 }
     ];
     for (const cp of compounds) {
-      // Open-sided Ruined Stone Watchtower / Bunker (L-walls + low cover sandbag wall)
-      this._addBoxObstacle(cp.x - 4.5, 0, cp.z - 4.5, 4.2, 3.6, 0.9, stoneMat, false);
-      this._addBoxObstacle(cp.x - 6.1, 0, cp.z - 2.2, 0.9, 3.6, 4.2, stoneMat, false);
-      this._addBoxObstacle(cp.x + 4.5, 0, cp.z + 4.5, 4.2, 3.6, 0.9, stoneMat, false);
-      this._addBoxObstacle(cp.x + 6.1, 0, cp.z + 2.2, 0.9, 3.6, 4.2, stoneMat, false);
-      // Low tactical wooden barricade
-      this._addBoxObstacle(cp.x, 0, cp.z, 3.8, 1.15, 0.75, woodMat, true);
+      this._addMergedBoxObstacle(stoneGeos, cp.x - 4.5, 0, cp.z - 4.5, 4.2, 3.6, 0.9, false);
+      this._addMergedBoxObstacle(stoneGeos, cp.x - 6.1, 0, cp.z - 2.2, 0.9, 3.6, 4.2, false);
+      this._addMergedBoxObstacle(stoneGeos, cp.x + 4.5, 0, cp.z + 4.5, 4.2, 3.6, 0.9, false);
+      this._addMergedBoxObstacle(stoneGeos, cp.x + 6.1, 0, cp.z + 2.2, 0.9, 3.6, 4.2, false);
+      this._addMergedBoxObstacle(woodGeos, cp.x, 0, cp.z, 3.8, 1.15, 0.75, true);
 
-      // Decorative Wooden Bridge / Walkway Deck leading into compound
-      const bridge = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.14, 7.5), woodMat);
-      bridge.position.set(cp.x * 0.62, 0.07, cp.z * 0.62);
-      bridge.rotation.y = Math.abs(cp.x) > 1 ? Math.PI / 2 : 0;
-      bridge.receiveShadow = true;
-      this.root.add(bridge);
+      const bridgeG = new THREE.BoxGeometry(4.2, 0.14, 7.5);
+      if (Math.abs(cp.x) > 1) bridgeG.rotateY(Math.PI / 2);
+      bridgeG.translate(cp.x * 0.62, 0.07, cp.z * 0.62);
+      woodGeos.push(bridgeG);
 
       this.lootSpawns.push(
         new THREE.Vector3(cp.x - 3.2, 0, cp.z - 2.6),
@@ -261,7 +307,7 @@ export class BattlegroundWorld {
       );
     }
 
-    // 3. Four Diagonal Rocky Ridges, Low Cover Walls & Sunlit Pine Trees
+    // 3. Diagonal Rocky Ridges, Low Cover Walls & Sunlit Pine Trees
     const diagonals = [
       { x: -24, z: -24 },
       { x: 24, z: -24 },
@@ -274,13 +320,11 @@ export class BattlegroundWorld {
     ];
     for (let i = 0; i < diagonals.length; i++) {
       const d = diagonals[i];
-      // Rocky Cover Boulder
-      const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(2.2, 0), rockMat);
-      rock.scale.set(1.2, 0.85, 1.0);
-      rock.position.set(d.x, 1.2, d.z);
-      rock.castShadow = true;
-      rock.receiveShadow = true;
-      this.root.add(rock);
+      const rg = new THREE.DodecahedronGeometry(2.2, 0);
+      rg.scale(1.2, 0.85, 1.0);
+      rg.translate(d.x, 1.2, d.z);
+      rockGeos.push(rg);
+
       this.colliders.push({
         minX: d.x - 2.3,
         maxX: d.x + 2.3,
@@ -290,67 +334,82 @@ export class BattlegroundWorld {
         isLowCover: false
       });
 
-      // Low Stone Cover Wall nearby
-      this._addBoxObstacle(d.x + 4.8, 0, d.z - 2.5, 3.6, 1.2, 0.75, stoneMat, true);
+      this._addMergedBoxObstacle(stoneGeos, d.x + 4.8, 0, d.z - 2.5, 3.6, 1.2, 0.75, true);
 
-      // Sunlit Pine Tree
-      const tg = new THREE.Group();
-      tg.position.set(d.x - 4.5, 0, d.z + 4.2);
-      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.48, 3.6, 7), trunkMat);
-      trunk.position.y = 1.8;
-      trunk.castShadow = true;
-      tg.add(trunk);
-      const crown1 = new THREE.Mesh(new THREE.ConeGeometry(2.4, 4.6, 7), leafMat);
-      crown1.position.y = 5.0;
-      crown1.castShadow = true;
-      tg.add(crown1);
-      const crown2 = new THREE.Mesh(new THREE.ConeGeometry(1.8, 3.6, 7), leafMat);
-      crown2.position.y = 7.4;
-      tg.add(crown2);
-      this.root.add(tg);
-      this.foliageClusters.push({ mesh: crown1, baseRotZ: 0, phase: i * 1.1, amp: 0.035 });
-      this.foliageClusters.push({ mesh: crown2, baseRotZ: 0, phase: i * 1.1 + 0.6, amp: 0.05 });
+      const trunkG = new THREE.CylinderGeometry(0.32, 0.48, 3.6, 6);
+      trunkG.translate(d.x - 4.5, 1.8, d.z + 4.2);
+      trunkGeos.push(trunkG);
+
+      crownSpecs.push({ x: d.x - 4.5, y: 5.0, z: d.z + 4.2, sx: 1.0, sy: 1.0, phase: i * 1.1, amp: 0.035 });
+      crownSpecs.push({ x: d.x - 4.5, y: 7.4, z: d.z + 4.2, sx: 0.75, sy: 0.78, phase: i * 1.1 + 0.6, amp: 0.05 });
 
       this.lootSpawns.push(new THREE.Vector3(d.x + 3.2, 0, d.z + 1.5));
       this.enemySpawns.push(new THREE.Vector3(d.x - 2.2, 0, d.z - 4.5));
     }
 
-    // Extra perimeter trees for lush island silhouette
+    // Perimeter trees (merged trunks + instanced crowns)
     for (let i = 0; i < 18; i++) {
       const a = (i / 18) * Math.PI * 2 + 0.14;
       const r = ISLAND_RADIUS - 3.5;
       const tx = Math.cos(a) * r;
       const tz = Math.sin(a) * r;
-      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.5, 4.2, 6), trunkMat);
-      trunk.position.set(tx, 2.1, tz);
-      this.root.add(trunk);
-      const crown = new THREE.Mesh(new THREE.ConeGeometry(2.6, 5.2, 6), leafMat);
-      crown.position.set(tx, 5.6, tz);
-      this.root.add(crown);
-      this.foliageClusters.push({ mesh: crown, baseRotZ: 0, phase: i * 0.7, amp: 0.04 });
+      const trunkG = new THREE.CylinderGeometry(0.35, 0.5, 4.2, 6);
+      trunkG.translate(tx, 2.1, tz);
+      trunkGeos.push(trunkG);
+      crownSpecs.push({ x: tx, y: 5.6, z: tz, sx: 1.08, sy: 1.12, phase: i * 0.7, amp: 0.04 });
     }
+
+    const addMerged = (geos, mat, shadow = true) => {
+      if (!geos.length) return;
+      const m = new THREE.Mesh(mergeStaticGeos(geos), mat);
+      m.castShadow = shadow && !this.isMobile;
+      m.receiveShadow = shadow && !this.isMobile;
+      this.root.add(m);
+    };
+    addMerged(stoneGeos, stoneMat, true);
+    addMerged(trimGeos, trimMat, true);
+    addMerged(woodGeos, woodMat, true);
+    addMerged(rockGeos, rockMat, true);
+    addMerged(trunkGeos, trunkMat, !this.isMobile);
+
+    // Single InstancedMesh draw call for all 34 pine crowns!
+    const baseCrownGeo = new THREE.ConeGeometry(2.4, 4.6, 6);
+    this.crownInstanced = new THREE.InstancedMesh(baseCrownGeo, leafMat, crownSpecs.length);
+    this.crownInstanced.castShadow = !this.isMobile;
+    this.crownSpecs = crownSpecs;
+    for (let i = 0; i < crownSpecs.length; i++) {
+      const sp = crownSpecs[i];
+      _moteDummy.position.set(sp.x, sp.y, sp.z);
+      _moteDummy.rotation.set(0, 0, 0);
+      _moteDummy.scale.set(sp.sx, sp.sy, sp.sx);
+      _moteDummy.updateMatrix();
+      this.crownInstanced.setMatrixAt(i, _moteDummy.matrix);
+    }
+    this.crownInstanced.instanceMatrix.needsUpdate = true;
+    this.root.add(this.crownInstanced);
   }
 
   _buildLivingWorld() {
-    // 1. Swaying Stylized Grass Tufts scattered across sunlit plains
-    const grassMat = new THREE.MeshStandardMaterial({ color: 0x4ca644, roughness: 0.85, side: THREE.DoubleSide });
-    const bladeGeo = new THREE.ConeGeometry(0.16, 0.68, 4);
-    bladeGeo.translate(0, 0.34, 0);
-    for (let i = 0; i < 42; i++) {
-      const a = (i / 42) * Math.PI * 2 + (i % 3) * 0.25;
+    // 1. Merged Stylized Grass Tufts (1 draw call for the entire island!)
+    const grassMat = new THREE.MeshLambertMaterial({ color: 0x4ca644, side: THREE.DoubleSide });
+    const grassGeos = [];
+    const tuftCount = this.isMobile ? 28 : 42;
+    for (let i = 0; i < tuftCount; i++) {
+      const a = (i / tuftCount) * Math.PI * 2 + (i % 3) * 0.25;
       const r = 10 + (i % 7) * 7.8;
-      const grp = new THREE.Group();
-      grp.position.set(Math.cos(a) * r, 0, Math.sin(a) * r);
+      const gx = Math.cos(a) * r;
+      const gz = Math.sin(a) * r;
       for (let b = 0; b < 3; b++) {
-        const blade = new THREE.Mesh(bladeGeo, grassMat);
-        blade.position.set((b - 1) * 0.16, 0, (b % 2) * 0.12);
-        blade.rotation.z = (b - 1) * 0.22;
-        blade.rotation.y = b * 1.1;
-        grp.add(blade);
+        const bg = new THREE.ConeGeometry(0.16, 0.68, 4);
+        bg.translate(0, 0.34, 0);
+        bg.rotateZ((b - 1) * 0.22);
+        bg.rotateY(b * 1.1);
+        bg.translate(gx + (b - 1) * 0.16, 0, gz + (b % 2) * 0.12);
+        grassGeos.push(bg);
       }
-      this.root.add(grp);
-      this.foliageClusters.push({ mesh: grp, baseRotZ: 0, phase: i * 0.55, amp: 0.12 });
     }
+    const grassCombined = new THREE.Mesh(mergeStaticGeos(grassGeos), grassMat);
+    this.root.add(grassCombined);
 
     // 2. Shimmering Coastal Water Ripples & Sunlit Reflection Rings
     const rippleMat = new THREE.MeshBasicMaterial({
@@ -360,7 +419,7 @@ export class BattlegroundWorld {
       side: THREE.DoubleSide,
       depthWrite: false
     });
-    const rippleGeo = new THREE.RingGeometry(ISLAND_RADIUS + 8.5, ISLAND_RADIUS + 9.2, 36);
+    const rippleGeo = new THREE.RingGeometry(ISLAND_RADIUS + 8.5, ISLAND_RADIUS + 9.2, 24);
     rippleGeo.rotateX(-Math.PI / 2);
     for (let i = 0; i < 3; i++) {
       const mat = rippleMat.clone();
@@ -370,7 +429,7 @@ export class BattlegroundWorld {
       this.waterRipples.push({ mesh: ring, mat, phase: i * 2.1 });
     }
 
-    // 3. Drifting Sunlit Pollen / Golden Dust Motes
+    // 3. Drifting Sunlit Golden Pollen Motes (Single InstancedMesh Draw Call!)
     const moteGeo = new THREE.OctahedronGeometry(0.06, 0);
     const moteMat = new THREE.MeshBasicMaterial({
       color: 0xfff1a8,
@@ -379,24 +438,28 @@ export class BattlegroundWorld {
       blending: THREE.AdditiveBlending,
       depthWrite: false
     });
-    for (let i = 0; i < 48; i++) {
-      const m = new THREE.Mesh(moteGeo, moteMat);
+    this.moteInstanced = new THREE.InstancedMesh(moteGeo, moteMat, this.moteCountMax);
+    for (let i = 0; i < this.moteCountMax; i++) {
       const a = Math.random() * Math.PI * 2;
       const r = 4 + Math.random() * 44;
-      m.position.set(Math.cos(a) * r, 0.8 + Math.random() * 4.2, Math.sin(a) * r);
-      this.root.add(m);
-      this.dustMotes.push({
-        mesh: m,
-        baseY: m.position.y,
-        phase: Math.random() * Math.PI * 2,
-        speed: 0.6 + Math.random() * 0.8
-      });
+      const mx = Math.cos(a) * r;
+      const my = 0.8 + Math.random() * 4.2;
+      const mz = Math.sin(a) * r;
+      this.moteData.push({ x: mx, baseY: my, z: mz, phase: Math.random() * Math.PI * 2, speed: 0.6 + Math.random() * 0.8, rot: 0 });
+      _moteDummy.position.set(mx, my, mz);
+      _moteDummy.rotation.set(0, 0, 0);
+      _moteDummy.scale.setScalar(1);
+      _moteDummy.updateMatrix();
+      this.moteInstanced.setMatrixAt(i, _moteDummy.matrix);
     }
+    this.moteInstanced.instanceMatrix.needsUpdate = true;
+    this.root.add(this.moteInstanced);
 
     // 4. High Circling Distant Island Seabirds
     const birdMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc, side: THREE.DoubleSide });
     const wingGeo = new THREE.PlaneGeometry(0.55, 0.18);
-    for (let i = 0; i < 6; i++) {
+    const birdCount = this.isMobile ? 4 : 6;
+    for (let i = 0; i < birdCount; i++) {
       const bg = new THREE.Group();
       const wingL = new THREE.Mesh(wingGeo, birdMat);
       wingL.position.x = -0.28;
@@ -410,7 +473,7 @@ export class BattlegroundWorld {
         wingR,
         orbitR: 48 + (i % 3) * 14,
         orbitH: 28 + (i % 4) * 5,
-        angle: (i / 6) * Math.PI * 2,
+        angle: (i / birdCount) * Math.PI * 2,
         speed: 0.12 + (i % 2) * 0.04,
         flapPhase: i * 1.4
       });
@@ -425,7 +488,7 @@ export class BattlegroundWorld {
       { x: -15, z: 22, label: 'SW RUNIC LAUNCH PAD' },
       { x: 15, z: 22, label: 'SE RUNIC LAUNCH PAD' }
     ];
-    const stoneMat = new THREE.MeshStandardMaterial({ color: 0x3b4454, roughness: 0.65, metalness: 0.25 });
+    const stoneMat = new THREE.MeshLambertMaterial({ color: 0x3b4454 });
     const bronzeMat = new THREE.MeshStandardMaterial({ color: 0xc9963b, roughness: 0.35, metalness: 0.78 });
     const runeMat = new THREE.MeshBasicMaterial({ color: 0x28f5ff, side: THREE.DoubleSide });
 
@@ -435,22 +498,22 @@ export class BattlegroundWorld {
 
       const base = new THREE.Mesh(new THREE.CylinderGeometry(1.55, 1.82, 0.22, 8), stoneMat);
       base.position.y = 0.11;
-      base.receiveShadow = true;
+      base.receiveShadow = !this.isMobile;
       grp.add(base);
 
-      const rim = new THREE.Mesh(new THREE.TorusGeometry(1.48, 0.09, 6, 16), bronzeMat);
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(1.48, 0.09, 5, 12), bronzeMat);
       rim.rotation.x = Math.PI / 2;
       rim.position.y = 0.23;
       grp.add(rim);
 
       const coreMat = runeMat.clone();
-      const coreDisc = new THREE.Mesh(new THREE.CircleGeometry(1.18, 16), coreMat);
+      const coreDisc = new THREE.Mesh(new THREE.CircleGeometry(1.18, 12), coreMat);
       coreDisc.rotation.x = -Math.PI / 2;
       coreDisc.position.y = 0.24;
       grp.add(coreDisc);
 
       const updraftRing = new THREE.Mesh(
-        new THREE.TorusGeometry(1.05, 0.045, 6, 20),
+        new THREE.TorusGeometry(1.05, 0.045, 5, 12),
         new THREE.MeshBasicMaterial({ color: 0xffd24a, transparent: true, opacity: 0.85 })
       );
       updraftRing.rotation.x = Math.PI / 2;
@@ -474,20 +537,20 @@ export class BattlegroundWorld {
     this.victoryDais.position.set(0, 0, 12);
     this.victoryDais.visible = false;
 
-    const marbleMat = new THREE.MeshStandardMaterial({ color: 0xe6dfd0, roughness: 0.55, metalness: 0.1 });
+    const marbleMat = new THREE.MeshLambertMaterial({ color: 0xe6dfd0 });
     const goldMat = new THREE.MeshStandardMaterial({ color: 0xffc83b, roughness: 0.3, metalness: 0.82 });
 
     const step1 = new THREE.Mesh(new THREE.CylinderGeometry(3.8, 4.1, 0.32, 12), marbleMat);
     step1.position.y = 0.16;
-    step1.receiveShadow = true;
+    step1.receiveShadow = !this.isMobile;
     this.victoryDais.add(step1);
 
     const step2 = new THREE.Mesh(new THREE.CylinderGeometry(2.7, 2.95, 0.38, 12), marbleMat);
     step2.position.y = 0.51;
-    step2.receiveShadow = true;
+    step2.receiveShadow = !this.isMobile;
     this.victoryDais.add(step2);
 
-    const goldRing = new THREE.Mesh(new THREE.TorusGeometry(2.72, 0.06, 8, 24), goldMat);
+    const goldRing = new THREE.Mesh(new THREE.TorusGeometry(2.72, 0.06, 6, 16), goldMat);
     goldRing.rotation.x = Math.PI / 2;
     goldRing.position.y = 0.7;
     this.victoryDais.add(goldRing);
@@ -504,12 +567,12 @@ export class BattlegroundWorld {
       [-12, -12], [12, -12], [-12, 12], [12, 12],
       [0, -24], [0, 24], [-24, 0], [24, 0]
     ];
-    const bodyGeo = new THREE.CylinderGeometry(0.48, 0.52, 1.25, 12);
-    const bandGeo = new THREE.CylinderGeometry(0.53, 0.53, 0.16, 12);
-    const capGeo = new THREE.CylinderGeometry(0.36, 0.36, 0.08, 12);
-    const barrelMat = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.42, metalness: 0.45 });
+    const bodyGeo = new THREE.CylinderGeometry(0.48, 0.52, 1.25, 8);
+    const bandGeo = new THREE.CylinderGeometry(0.53, 0.53, 0.16, 8);
+    const capGeo = new THREE.CylinderGeometry(0.36, 0.36, 0.08, 8);
+    const barrelMat = new THREE.MeshLambertMaterial({ color: 0xb91c1c });
     const glowBandMat = new THREE.MeshBasicMaterial({ color: 0xff7b1c });
-    const warnRingGeo = new THREE.RingGeometry(0.65, 0.85, 20);
+    const warnRingGeo = new THREE.RingGeometry(0.65, 0.85, 12);
     warnRingGeo.rotateX(-Math.PI / 2);
 
     for (const [bx, bz] of barrelPositions) {
@@ -518,7 +581,7 @@ export class BattlegroundWorld {
 
       const body = new THREE.Mesh(bodyGeo, barrelMat);
       body.position.y = 0.62;
-      body.castShadow = true;
+      body.castShadow = !this.isMobile;
       grp.add(body);
 
       const b1 = new THREE.Mesh(bandGeo, glowBandMat);
@@ -552,8 +615,8 @@ export class BattlegroundWorld {
       { kind: 'fury', label: 'TOTEM OF FURY', color: 0xff6b2b, x: 16, z: -15 },
       { kind: 'vitality', label: 'TOTEM OF VITALITY', color: 0x3ee87a, x: 0, z: 16 }
     ];
-    const stoneMat = new THREE.MeshStandardMaterial({ color: 0x3b4252, roughness: 0.72 });
-    const ringGeo = new THREE.RingGeometry(1.1, 1.35, 24);
+    const stoneMat = new THREE.MeshLambertMaterial({ color: 0x3b4252 });
+    const ringGeo = new THREE.RingGeometry(1.1, 1.35, 14);
     ringGeo.rotateX(-Math.PI / 2);
 
     for (const sp of specs) {
@@ -562,7 +625,7 @@ export class BattlegroundWorld {
 
       const base = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.72, 1.0, 6), stoneMat);
       base.position.y = 0.5;
-      base.castShadow = true;
+      base.castShadow = !this.isMobile;
       grp.add(base);
 
       const crystalMat = new THREE.MeshBasicMaterial({ color: sp.color });
@@ -767,7 +830,7 @@ export class BattlegroundWorld {
 
   _buildSafeZoneWall() {
     // Glowing Blue/Gold Translucent Battle Royale Safe Zone Cylinder
-    const geo = new THREE.CylinderGeometry(1, 1, 34, 48, 1, true);
+    const geo = new THREE.CylinderGeometry(1, 1, 34, 28, 1, true);
     this.zoneMat = new THREE.MeshBasicMaterial({
       color: 0x38b6ff,
       transparent: true,
@@ -781,7 +844,7 @@ export class BattlegroundWorld {
 
     // Bright Ground Ring marking exact Safe Zone perimeter
     this.zoneRing = new THREE.Mesh(
-      new THREE.RingGeometry(0.985, 1.0, 64),
+      new THREE.RingGeometry(0.985, 1.0, 32),
       new THREE.MeshBasicMaterial({ color: 0x76ecff, side: THREE.DoubleSide })
     );
     this.zoneRing.rotation.x = -Math.PI / 2;
@@ -868,7 +931,7 @@ export class BattlegroundWorld {
   }
 
   setQuality(fast) {
-    this.sunLight.castShadow = !fast;
+    this.sunLight.castShadow = !fast && !this.isMobile;
     this.setAmbientDensity(fast ? 0.35 : 1.0);
   }
 
@@ -885,9 +948,8 @@ export class BattlegroundWorld {
 
   setAmbientDensity(density = 1.0) {
     this.ambientDensity = Math.max(0.2, Math.min(1.0, density));
-    const maxMotes = Math.floor(this.dustMotes.length * this.ambientDensity);
-    for (let i = 0; i < this.dustMotes.length; i++) {
-      this.dustMotes[i].mesh.visible = i < maxMotes;
+    if (this.moteInstanced) {
+      this.moteInstanced.count = Math.floor(this.moteCountMax * this.ambientDensity);
     }
     const maxBirds = this.ambientDensity < 0.5 ? 2 : this.birds.length;
     for (let i = 0; i < this.birds.length; i++) {
@@ -902,11 +964,21 @@ export class BattlegroundWorld {
       if (this.clouds[i].group.position.x > 160) this.clouds[i].group.position.x = -160;
     }
 
-    // Living Sunlit World: wind-swaying foliage, shimmering coastal water, drifting pollen, soaring birds
-    for (let i = 0; i < this.foliageClusters.length; i++) {
-      const f = this.foliageClusters[i];
-      f.mesh.rotation.z = f.baseRotZ + Math.sin(elapsed * 1.85 + f.phase) * f.amp;
-      f.mesh.rotation.x = Math.cos(elapsed * 1.35 + f.phase * 0.7) * (f.amp * 0.65);
+    // Living Sunlit World (InstancedMesh zero-GC updates!)
+    if (this.crownInstanced && this.crownSpecs) {
+      for (let i = 0; i < this.crownSpecs.length; i++) {
+        const sp = this.crownSpecs[i];
+        _moteDummy.position.set(sp.x, sp.y, sp.z);
+        _moteDummy.rotation.set(
+          Math.cos(elapsed * 1.35 + sp.phase * 0.7) * (sp.amp * 0.65),
+          0,
+          Math.sin(elapsed * 1.85 + sp.phase) * sp.amp
+        );
+        _moteDummy.scale.set(sp.sx, sp.sy, sp.sx);
+        _moteDummy.updateMatrix();
+        this.crownInstanced.setMatrixAt(i, _moteDummy.matrix);
+      }
+      this.crownInstanced.instanceMatrix.needsUpdate = true;
     }
     for (let i = 0; i < this.waterRipples.length; i++) {
       const w = this.waterRipples[i];
@@ -914,11 +986,17 @@ export class BattlegroundWorld {
       w.mesh.scale.setScalar(1.0 + wave * 0.22);
       w.mat.opacity = (1 - wave) * 0.42;
     }
-    for (let i = 0; i < this.dustMotes.length; i++) {
-      const m = this.dustMotes[i];
-      if (!m.mesh.visible) continue;
-      m.mesh.position.y = m.baseY + Math.sin(elapsed * m.speed + m.phase) * 0.65;
-      m.mesh.rotation.y += dt * 1.4;
+    if (this.moteInstanced && this.moteInstanced.count > 0) {
+      for (let i = 0; i < this.moteInstanced.count; i++) {
+        const m = this.moteData[i];
+        m.rot += dt * 1.4;
+        _moteDummy.position.set(m.x, m.baseY + Math.sin(elapsed * m.speed + m.phase) * 0.65, m.z);
+        _moteDummy.rotation.set(0, m.rot, 0);
+        _moteDummy.scale.setScalar(1);
+        _moteDummy.updateMatrix();
+        this.moteInstanced.setMatrixAt(i, _moteDummy.matrix);
+      }
+      this.moteInstanced.instanceMatrix.needsUpdate = true;
     }
     for (let i = 0; i < this.birds.length; i++) {
       const b = this.birds[i];

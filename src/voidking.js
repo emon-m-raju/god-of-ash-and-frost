@@ -13,6 +13,15 @@ import {
 
 const _vkTmpA = new THREE.Vector3();
 const _vkTmpB = new THREE.Vector3();
+const _vkDir = new THREE.Vector3();
+const _vkContactGeo = new THREE.CircleGeometry(1.65, 12);
+_vkContactGeo.rotateX(-Math.PI / 2);
+const _vkContactMat = new THREE.MeshBasicMaterial({
+  color: 0x09120e,
+  transparent: true,
+  opacity: 0.45,
+  depthWrite: false
+});
 
 function shortestAngleDiff(current, target) {
   let diff = (target - current) % (Math.PI * 2);
@@ -87,9 +96,10 @@ export const ENDING_SCENES = [
  *  - Phase 3 (33%-0%): Cataclysm Unbound — rapid void teleports, red unblockable void-meteors & shockwaves
  */
 export class VoidKingBoss {
-  constructor(scene, vfx, spawnPos, diff = { hp: 1, dmg: 1 }, ngPlusLevel = 0) {
+  constructor(scene, vfx, spawnPos, diff = { hp: 1, dmg: 1 }, ngPlusLevel = 0, isMobile = false) {
     this.scene = scene;
     this.vfx = vfx;
+    this.isMobile = Boolean(isMobile);
     this.type = 'boss';
     this.variant = 'voidking';
     this.isBoss = true;
@@ -113,6 +123,11 @@ export class VoidKingBoss {
     this.yaw = Math.atan2(-spawnPos.x, -spawnPos.z);
     this.root.rotation.y = this.yaw;
     scene.add(this.root);
+
+    this.contactShadow = new THREE.Mesh(_vkContactGeo, _vkContactMat);
+    this.contactShadow.position.y = 0.035;
+    this.contactShadow.visible = this.isMobile;
+    this.root.add(this.contactShadow);
 
     this.visual = new THREE.Group();
     this.root.add(this.visual);
@@ -145,7 +160,53 @@ export class VoidKingBoss {
     this.removed = false;
 
     this.projectiles = [];
+    this.projectilePool = [];
+    const projGeo = new THREE.OctahedronGeometry(0.36, 0);
+    this.projMatPhase1 = new THREE.MeshBasicMaterial({ color: 0x76ecff });
+    this.projMatPhase2 = new THREE.MeshBasicMaterial({ color: 0xd058ff });
+    for (let i = 0; i < 12; i++) {
+      const mesh = new THREE.Mesh(projGeo, this.projMatPhase1);
+      mesh.visible = false;
+      scene.add(mesh);
+      this.projectilePool.push({
+        mesh,
+        pos: new THREE.Vector3(),
+        origin: new THREE.Vector3(),
+        vel: new THREE.Vector3(),
+        life: 0,
+        active: false
+      });
+    }
+
     this.meteors = [];
+    this.meteorPool = [];
+    const metRingGeo = new THREE.RingGeometry(0.5, 3.2, 16);
+    metRingGeo.rotateX(-Math.PI / 2);
+    const metRingMat = new THREE.MeshBasicMaterial({
+      color: 0xff2233,
+      transparent: true,
+      opacity: 0.72,
+      side: THREE.DoubleSide,
+      depthWrite: false
+    });
+    const metRockGeo = new THREE.DodecahedronGeometry(0.85, 0);
+    const metRockMat = new THREE.MeshBasicMaterial({ color: 0x9b24ff });
+    for (let i = 0; i < 6; i++) {
+      const ring = new THREE.Mesh(metRingGeo, metRingMat);
+      ring.visible = false;
+      scene.add(ring);
+      const rock = new THREE.Mesh(metRockGeo, metRockMat);
+      rock.visible = false;
+      scene.add(rock);
+      this.meteorPool.push({
+        ring,
+        rock,
+        pos: new THREE.Vector3(),
+        timer: 0,
+        delay: 1.05,
+        active: false
+      });
+    }
     this.shieldCrystals = [];
   }
 
@@ -227,18 +288,20 @@ export class VoidKingBoss {
     const scarMat = new THREE.MeshStandardMaterial({ color: 0x8d1b28, roughness: 0.52 });
 
     const eyeBallMat = new THREE.MeshBasicMaterial({ map: getEyeTexture(0xd980ff) });
-    const corneaMat = new THREE.MeshPhysicalMaterial({
-      color: 0xffffff,
-      transparent: true,
-      opacity: 0.24,
-      roughness: 0.04,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.04
-    });
+    const corneaMat = this.isMobile
+      ? new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.2 })
+      : new THREE.MeshPhysicalMaterial({
+          color: 0xffffff,
+          transparent: true,
+          opacity: 0.24,
+          roughness: 0.04,
+          clearcoat: 1.0,
+          clearcoatRoughness: 0.04
+        });
 
     const castObj = (o) => {
-      o.castShadow = true;
-      o.receiveShadow = true;
+      o.castShadow = !this.isMobile;
+      o.receiveShadow = !this.isMobile;
       return o;
     };
 
@@ -251,7 +314,7 @@ export class VoidKingBoss {
         new THREE.Vector2(rBot * 1.02, 0.86 * len),
         new THREE.Vector2(rBot, len)
       ];
-      const g = new THREE.LatheGeometry(pts, 14);
+      const g = new THREE.LatheGeometry(pts, 10);
       g.translate(0, -len, 0);
       return g;
     };
@@ -282,7 +345,7 @@ export class VoidKingBoss {
       new THREE.Vector2(0.11, 0.49),
       new THREE.Vector2(0.001, 0.51)
     ];
-    const chest = castObj(new THREE.Mesh(new THREE.LatheGeometry(torsoPts, 20), this.armorMat));
+    const chest = castObj(new THREE.Mesh(new THREE.LatheGeometry(torsoPts, 12), this.armorMat));
     chest.scale.set(1.12, 1, 0.76);
     this.torso.add(chest);
 
@@ -364,7 +427,7 @@ export class VoidKingBoss {
     }
 
     // Flowing Tattered Sovereign Cloak (dynamic multi-vertex animation in update)
-    this.cloakGeo = new THREE.PlaneGeometry(1.12, 1.48, 8, 12);
+    this.cloakGeo = new THREE.PlaneGeometry(1.12, 1.48, 5, 8);
     const cPos = this.cloakGeo.attributes.position;
     this.cloakBasePos = new Float32Array(cPos.array.length);
     for (let i = 0; i < cPos.count; i++) {
@@ -745,66 +808,64 @@ export class VoidKingBoss {
   }
 
   _spawnProjectile(playerPos, angleOff = 0) {
-    const start = this.root.position.clone().add(new THREE.Vector3(-Math.sin(this.yaw) * 1.4, 2.1, -Math.cos(this.yaw) * 1.4));
-    const dir = new THREE.Vector3(playerPos.x - start.x, 1.2 - start.y, playerPos.z - start.z).normalize();
+    const slot = this.projectilePool.find((p) => !p.active) || this.projectilePool[0];
+    slot.pos.set(
+      this.root.position.x - Math.sin(this.yaw) * 1.4,
+      this.root.position.y + 2.1,
+      this.root.position.z - Math.cos(this.yaw) * 1.4
+    );
+    slot.origin.copy(slot.pos);
+    _vkDir.set(playerPos.x - slot.pos.x, 1.2 - slot.pos.y, playerPos.z - slot.pos.z).normalize();
     if (angleOff !== 0) {
       const c = Math.cos(angleOff);
       const s = Math.sin(angleOff);
-      const nx = dir.x * c - dir.z * s;
-      const nz = dir.x * s + dir.z * c;
-      dir.x = nx;
-      dir.z = nz;
+      const nx = _vkDir.x * c - _vkDir.z * s;
+      const nz = _vkDir.x * s + _vkDir.z * c;
+      _vkDir.x = nx;
+      _vkDir.z = nz;
     }
-    const mesh = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.36, 0),
-      new THREE.MeshBasicMaterial({ color: this.phase >= 2 ? 0xd058ff : 0x76ecff })
-    );
-    mesh.position.copy(start);
-    this.scene.add(mesh);
-    this.projectiles.push({ mesh, pos: start, origin: start.clone(), vel: dir.multiplyScalar(21), life: 2.3 });
+    slot.vel.copy(_vkDir).multiplyScalar(21);
+    slot.life = 2.3;
+    slot.mesh.material = this.phase >= 2 ? this.projMatPhase2 : this.projMatPhase1;
+    slot.mesh.position.copy(slot.pos);
+    slot.mesh.visible = true;
+    if (!slot.active) {
+      slot.active = true;
+      this.projectiles.push(slot);
+    }
   }
 
   _spawnVoidMeteor(targetPos) {
-    // Bright RED unblockable ground warning ring + falling Void Meteor!
-    const ringMat = new THREE.MeshBasicMaterial({
-      color: 0xff2233,
-      transparent: true,
-      opacity: 0.72,
-      side: THREE.DoubleSide,
-      depthWrite: false
-    });
-    const ring = new THREE.Mesh(new THREE.RingGeometry(0.5, 3.2, 24), ringMat);
-    ring.rotation.x = -Math.PI / 2;
-    ring.position.set(targetPos.x, 0.08, targetPos.z);
-    this.scene.add(ring);
-
-    const rock = new THREE.Mesh(
-      new THREE.DodecahedronGeometry(0.85, 0),
-      new THREE.MeshBasicMaterial({ color: 0x9b24ff })
-    );
-    rock.position.set(targetPos.x, 18, targetPos.z);
-    this.scene.add(rock);
-
-    this.meteors.push({
-      ring,
-      rock,
-      pos: new THREE.Vector3(targetPos.x, 0, targetPos.z),
-      timer: 0,
-      delay: 1.05
-    });
+    const slot = this.meteorPool.find((m) => !m.active) || this.meteorPool[0];
+    slot.pos.set(targetPos.x, 0, targetPos.z);
+    slot.timer = 0;
+    slot.delay = 1.05;
+    slot.ring.position.set(targetPos.x, 0.08, targetPos.z);
+    slot.ring.scale.setScalar(0.35);
+    slot.ring.visible = true;
+    slot.rock.position.set(targetPos.x, 18, targetPos.z);
+    slot.rock.visible = true;
+    if (!slot.active) {
+      slot.active = true;
+      this.meteors.push(slot);
+    }
   }
 
   _clearProjectiles() {
-    for (const p of this.projectiles) this.scene.remove(p.mesh);
-    this.projectiles = [];
+    for (const p of this.projectiles) {
+      p.active = false;
+      p.mesh.visible = false;
+    }
+    this.projectiles.length = 0;
   }
 
   _clearMeteors() {
     for (const m of this.meteors) {
-      this.scene.remove(m.ring);
-      this.scene.remove(m.rock);
+      m.active = false;
+      m.ring.visible = false;
+      m.rock.visible = false;
     }
-    this.meteors = [];
+    this.meteors.length = 0;
   }
 
   spawnShieldCrystals() {
@@ -912,7 +973,8 @@ export class VoidKingBoss {
         if (res !== 'dodged') remove = true;
       }
       if (remove) {
-        this.scene.remove(p.mesh);
+        p.active = false;
+        p.mesh.visible = false;
         this.projectiles.splice(i, 1);
       }
     }
@@ -927,14 +989,15 @@ export class VoidKingBoss {
       if (m.timer >= m.delay) {
         callbacks?.audio?.playHeavySlam?.();
         callbacks?.onBossSlam?.();
-        this.vfx.spawnBurst(m.pos.clone().add(new THREE.Vector3(0, 0.5, 0)), 22, 'crimson', 9, 14);
+        this.vfx.spawnBurst(_vkTmpA.set(m.pos.x, m.pos.y + 0.5, m.pos.z), 22, 'crimson', 9, 14);
         this.vfx.spawnRing(m.pos, { color: 0xff2233, startScale: 0.6, endScale: 4.0, duration: 0.36 });
         if (player.isAlive() && Math.hypot(player.position.x - m.pos.x, player.position.z - m.pos.z) < 3.4) {
           const dmg = this._calcBossDamage(24, player);
           player.receiveDamage(dmg, callbacks, m.pos, { isVoidKing: true, bossRef: this });
         }
-        this.scene.remove(m.ring);
-        this.scene.remove(m.rock);
+        m.active = false;
+        m.ring.visible = false;
+        m.rock.visible = false;
         this.meteors.splice(i, 1);
       }
     }
@@ -1052,15 +1115,16 @@ export class VoidKingBoss {
       if (this.stateTimer >= this.stateDuration) {
         this.telegraphMat.opacity = 0;
         // Phase 3 Cataclysm: Drop 3 red unblockable Void Meteors around player + teleport!
-        this._spawnVoidMeteor(player.position.clone());
+        this._spawnVoidMeteor(player.position);
         for (let m = 0; m < 2; m++) {
           const a = Math.random() * Math.PI * 2;
-          this._spawnVoidMeteor(player.position.clone().add(new THREE.Vector3(Math.cos(a) * 4.5, 0, Math.sin(a) * 4.5)));
+          _vkTmpA.set(player.position.x + Math.cos(a) * 4.5, 0, player.position.z + Math.sin(a) * 4.5);
+          this._spawnVoidMeteor(_vkTmpA);
         }
         // Rapid Void Teleport behind/flanking player
         const tpAngle = Math.random() * Math.PI * 2;
         this.root.position.set(Math.cos(tpAngle) * 10, 0, Math.sin(tpAngle) * 10);
-        this.vfx.spawnBurst(this.root.position.clone().add(new THREE.Vector3(0, 1.8, 0)), 18, 'amethyst', 8);
+        this.vfx.spawnBurst(_vkTmpA.set(this.root.position.x, 1.8, this.root.position.z), 18, 'amethyst', 8);
         this.state = 'chase';
         this.attackCooldown = 1.3;
       }
@@ -1083,8 +1147,9 @@ export class VoidKingBoss {
           this.state = 'windup_volley';
           this.stateTimer = 0;
           this.stateDuration = 0.95;
-          const startWarn = this.root.position.clone().add(new THREE.Vector3(0, 1.8, 0));
-          this.vfx.spawnWarningLine(startWarn, player.position.clone().add(new THREE.Vector3(0, 1.2, 0)), { color: 0xc84dff, duration: 0.85 });
+          _vkTmpA.set(this.root.position.x, 1.8, this.root.position.z);
+          _vkTmpB.set(player.position.x, player.position.y + 1.2, player.position.z);
+          this.vfx.spawnWarningLine(_vkTmpA, _vkTmpB, { color: 0xc84dff, duration: 0.85 });
         } else {
           this.state = 'windup_combo';
           this.stateTimer = 0;
@@ -1164,8 +1229,15 @@ export class VoidKingBoss {
   updateHudProjection() {}
 
   destroy() {
-    this._clearProjectiles();
-    this._clearMeteors();
+    for (const p of this.projectilePool) this.scene.remove(p.mesh);
+    this.projectilePool.length = 0;
+    this.projectiles.length = 0;
+    for (const m of this.meteorPool) {
+      this.scene.remove(m.ring);
+      this.scene.remove(m.rock);
+    }
+    this.meteorPool.length = 0;
+    this.meteors.length = 0;
     this._clearShieldCrystals();
     this.scene.remove(this.root);
   }

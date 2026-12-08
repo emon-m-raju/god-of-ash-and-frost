@@ -15,6 +15,15 @@ const _move = new THREE.Vector3();
 const _toTarget = new THREE.Vector3();
 const _pTmp = new THREE.Vector3();
 const _pTmp2 = new THREE.Vector3();
+const _pTmp3 = new THREE.Vector3();
+const _pContactGeo = new THREE.CircleGeometry(0.68, 10);
+_pContactGeo.rotateX(-Math.PI / 2);
+const _pContactMat = new THREE.MeshBasicMaterial({
+  color: 0x09120e,
+  transparent: true,
+  opacity: 0.42,
+  depthWrite: false
+});
 
 function shortestAngleDiff(current, target) {
   let diff = (target - current) % (Math.PI * 2);
@@ -31,8 +40,8 @@ function makeLatheGeometry(points, segments = 16, scaleX = 1, scaleZ = 1) {
   return geo;
 }
 
-function makeSculptedSkullGeometry() {
-  const geo = new THREE.SphereGeometry(0.148, 24, 20);
+function makeSculptedSkullGeometry(segsW = 14, segsH = 10) {
+  const geo = new THREE.SphereGeometry(0.148, segsW, segsH);
   const pos = geo.attributes.position;
   for (let i = 0; i < pos.count; i++) {
     let x = pos.getX(i);
@@ -171,13 +180,13 @@ function buildRunicCleaverMesh() {
 
   // Sculpted wrapped grip
   const grip = new THREE.Mesh(
-    makeLatheGeometry([[0.025, -0.1], [0.032, 0.02], [0.028, 0.16]], 12),
+    makeLatheGeometry([[0.025, -0.1], [0.032, 0.02], [0.028, 0.16]], 8),
     gripMat
   );
   g.add(grip);
 
   for (let i = 0; i < 4; i++) {
-    const band = new THREE.Mesh(new THREE.TorusGeometry(0.032, 0.006, 6, 12), wrapMat);
+    const band = new THREE.Mesh(new THREE.TorusGeometry(0.032, 0.006, 5, 8), wrapMat);
     band.rotation.x = Math.PI / 2 + (i % 2 === 0 ? 0.32 : -0.32);
     band.position.y = -0.06 + i * 0.056;
     g.add(band);
@@ -188,7 +197,7 @@ function buildRunicCleaverMesh() {
   guard.position.set(0, 0.18, -0.015);
   g.add(guard);
 
-  const pommelRing = new THREE.Mesh(new THREE.TorusGeometry(0.042, 0.012, 8, 16), redMat);
+  const pommelRing = new THREE.Mesh(new THREE.TorusGeometry(0.042, 0.012, 6, 10), redMat);
   pommelRing.position.set(0, -0.12, 0);
   g.add(pommelRing);
 
@@ -222,8 +231,8 @@ function buildRunicCleaverMesh() {
     bevelEnabled: true,
     bevelThickness: 0.008,
     bevelSize: 0.008,
-    bevelSegments: 2,
-    curveSegments: 10
+    bevelSegments: 1,
+    curveSegments: 7
   });
   bladeGeo.translate(0, 0, -0.011);
   bladeGeo.rotateY(Math.PI / 2); // Maps shape X -> -Z, depth Z -> X
@@ -241,7 +250,7 @@ function buildRunicCleaverMesh() {
     new THREE.Vector3(0, 1.18, -0.182)
   ];
   const edgeCurve = new THREE.CatmullRomCurve3(edgePts);
-  const edgeMesh = new THREE.Mesh(new THREE.TubeGeometry(edgeCurve, 16, 0.012, 6, false), edgeMat);
+  const edgeMesh = new THREE.Mesh(new THREE.TubeGeometry(edgeCurve, 10, 0.012, 5, false), edgeMat);
   g.add(edgeMesh);
 
   // Glowing cyan runic fuller inlay
@@ -251,7 +260,7 @@ function buildRunicCleaverMesh() {
     new THREE.Vector3(0, 0.86, -0.092)
   ];
   const runeCurve = new THREE.CatmullRomCurve3(runePts);
-  const runeStrip = new THREE.Mesh(new THREE.TubeGeometry(runeCurve, 12, 0.014, 6, false), runeMat);
+  const runeStrip = new THREE.Mesh(new THREE.TubeGeometry(runeCurve, 8, 0.014, 5, false), runeMat);
   g.add(runeStrip);
 
   return { group: g, tassel, bladeGeo, runeMat };
@@ -380,20 +389,26 @@ function buildAshBladeMesh(scale = 1) {
 }
 
 export class Player {
-  constructor(scene, vfx, audio) {
+  constructor(scene, vfx, audio, isMobile = false) {
     this.scene = scene;
     this.vfx = vfx;
     this.audio = audio;
+    this.isMobile = Boolean(isMobile);
 
     this.root = new THREE.Group();
     scene.add(this.root);
+
+    this.contactShadow = new THREE.Mesh(_pContactGeo, _pContactMat);
+    this.contactShadow.position.y = 0.03;
+    this.contactShadow.visible = this.isMobile;
+    this.root.add(this.contactShadow);
 
     this.visual = new THREE.Group();
     this.root.add(this.visual);
 
     this.skinId = 'spartan';
     this._buildWarriorModel();
-    this.companion = new ShadowPantherCompanion(scene, vfx, audio);
+    this.companion = new ShadowPantherCompanion(scene, vfx, audio, this.isMobile);
 
     // Thrown Leviathan Axe world projectile
     this.worldAxe = buildAxeMesh(1.1);
@@ -416,8 +431,62 @@ export class Player {
     this.grappleLine.visible = false;
     scene.add(this.grappleLine);
 
+    // Fixed Object Pool for Crossbow Bolts (20 slots - zero per-shot mesh creation!)
     this.bolts = [];
+    this.boltPool = [];
+    const boltGeo = new THREE.CylinderGeometry(0.036, 0.036, 0.95, 5);
+    boltGeo.rotateX(Math.PI / 2);
+    this.boltMats = {
+      default: new THREE.MeshBasicMaterial({ color: 0x28f5ff }),
+      storm: new THREE.MeshBasicMaterial({ color: 0x8cf4ff }),
+      frost: new THREE.MeshBasicMaterial({ color: 0x3ee8ff }),
+      lightning: new THREE.MeshBasicMaterial({ color: 0xa882ff }),
+      vampiric: new THREE.MeshBasicMaterial({ color: 0xff3658 })
+    };
+    for (let i = 0; i < 20; i++) {
+      const mesh = new THREE.Mesh(boltGeo, this.boltMats.default);
+      mesh.visible = false;
+      scene.add(mesh);
+      this.boltPool.push({
+        mesh,
+        pos: new THREE.Vector3(),
+        vel: new THREE.Vector3(),
+        dmg: 0,
+        isCrit: false,
+        isStormArc: false,
+        target: null,
+        life: 0,
+        active: false
+      });
+    }
+
+    // Fixed Object Pool for Solar Inferno Fire Waves (6 slots)
     this.fireWaves = [];
+    this.fireWavePool = [];
+    const waveOuterGeo = new THREE.TorusGeometry(1.15, 0.14, 5, 10, Math.PI * 0.82);
+    waveOuterGeo.rotateX(Math.PI / 2);
+    waveOuterGeo.rotateZ(-Math.PI * 0.91);
+    const waveCoreGeo = new THREE.TorusGeometry(1.05, 0.07, 4, 9, Math.PI * 0.72);
+    waveCoreGeo.rotateX(Math.PI / 2);
+    waveCoreGeo.rotateZ(-Math.PI * 0.86);
+    const waveOuterMat = new THREE.MeshBasicMaterial({ color: 0xff7722, transparent: true, opacity: 0.92 });
+    const waveCoreMat = new THREE.MeshBasicMaterial({ color: 0xffe484 });
+    for (let i = 0; i < 6; i++) {
+      const grp = new THREE.Group();
+      grp.add(new THREE.Mesh(waveOuterGeo, waveOuterMat), new THREE.Mesh(waveCoreGeo, waveCoreMat));
+      grp.visible = false;
+      scene.add(grp);
+      this.fireWavePool.push({
+        mesh: grp,
+        pos: grp.position,
+        vel: new THREE.Vector3(),
+        dmg: 0,
+        life: 0,
+        hitSet: new Set(),
+        active: false
+      });
+    }
+
     this.armory = { damageLevel: 0, vitalityLevel: 0, pounceLevel: 0, critLevel: 0 };
     this.reset();
   }
@@ -521,15 +590,17 @@ export class Player {
       roughness: 0.22,
       metalness: 0.05
     });
-    this.matCornea = new THREE.MeshPhysicalMaterial({
-      color: 0xffffff,
-      roughness: 0.04,
-      metalness: 0.0,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.03,
-      transparent: true,
-      opacity: 0.2
-    });
+    this.matCornea = this.isMobile
+      ? new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.18 })
+      : new THREE.MeshPhysicalMaterial({
+          color: 0xffffff,
+          roughness: 0.04,
+          metalness: 0.0,
+          clearcoat: 1.0,
+          clearcoatRoughness: 0.03,
+          transparent: true,
+          opacity: 0.2
+        });
     const matLash = new THREE.MeshStandardMaterial({ color: 0x160f0c, roughness: 0.7 });
     const matLip = new THREE.MeshStandardMaterial({ color: 0x6b382c, roughness: 0.48 });
 
@@ -546,13 +617,13 @@ export class Player {
       [0.242, 0.22],
       [0.22, 0.31],
       [0.12, 0.36]
-    ], 18, 1.06, 0.74);
+    ], 12, 1.06, 0.74);
     const tunic = new THREE.Mesh(tunicGeo, this.matTunic);
-    tunic.castShadow = true;
+    tunic.castShadow = !this.isMobile;
     this.torsoGroup.add(tunic);
 
     // Subtle anatomical upper chest contour & trapezius blend into neck
-    const bust = new THREE.Mesh(new THREE.SphereGeometry(0.165, 16, 12), this.matTunic);
+    const bust = new THREE.Mesh(new THREE.SphereGeometry(0.165, 10, 8), this.matTunic);
     bust.scale.set(1.24, 0.68, 0.72);
     bust.position.set(0, 0.14, -0.075);
     this.torsoGroup.add(bust);
@@ -563,10 +634,10 @@ export class Player {
         [0.085, 0.38],
         [0.068, 0.48],
         [0.072, 0.56]
-      ], 14, 1.02, 0.92),
+      ], 10, 1.02, 0.92),
       this.matSkin
     );
-    neckCollarSkin.castShadow = true;
+    neckCollarSkin.castShadow = !this.isMobile;
     this.torsoGroup.add(neckCollarSkin);
 
     // Crossed curved stitched leather chest straps + silver studs
@@ -579,13 +650,13 @@ export class Player {
         new THREE.Vector3(-side * 0.2, -0.24, 0.08)
       ];
       const strapMesh = new THREE.Mesh(
-        new THREE.TubeGeometry(new THREE.CatmullRomCurve3(strapPts), 16, 0.028, 8, false),
+        new THREE.TubeGeometry(new THREE.CatmullRomCurve3(strapPts), 10, 0.028, 6, false),
         this.matLeather
       );
       strapMesh.scale.set(1, 1, 0.78);
       this.torsoGroup.add(strapMesh);
 
-      const silverClasp = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.02, 10), this.matSilver);
+      const silverClasp = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.02, 8), this.matSilver);
       silverClasp.rotation.x = Math.PI / 2;
       silverClasp.position.set(side * 0.13, 0.22, -0.145);
       this.torsoGroup.add(silverClasp);
@@ -596,7 +667,7 @@ export class Player {
       [0.218, -0.34],
       [0.208, -0.27],
       [0.204, -0.22]
-    ], 18, 1.07, 0.77);
+    ], 12, 1.07, 0.77);
     const belt = new THREE.Mesh(beltGeo, this.matScarf);
     this.torsoGroup.add(belt);
 
@@ -666,7 +737,7 @@ export class Player {
     this.coatTailR = makeCoatTail(1);
 
     // Draped, Folded Crimson Cloth Neck Scarf with realistic fabric creases
-    const scarfGeo = new THREE.TorusGeometry(0.142, 0.048, 12, 24);
+    const scarfGeo = new THREE.TorusGeometry(0.142, 0.048, 8, 14);
     const sPos = scarfGeo.attributes.position;
     for (let i = 0; i < sPos.count; i++) {
       const x = sPos.getX(i);
@@ -681,14 +752,14 @@ export class Player {
     scarfWrap.position.set(0, 0.365, -0.01);
     this.torsoGroup.add(scarfWrap);
 
-    const scarfKnot = new THREE.Mesh(new THREE.SphereGeometry(0.064, 12, 10), this.matScarf);
+    const scarfKnot = new THREE.Mesh(new THREE.SphereGeometry(0.064, 8, 6), this.matScarf);
     scarfKnot.scale.set(1.15, 0.9, 1.0);
     scarfKnot.position.set(-0.145, 0.355, 0.045);
     this.torsoGroup.add(scarfKnot);
 
     this.scarfTail = new THREE.Group();
     this.scarfTail.position.set(-0.155, 0.34, 0.075);
-    const sTailGeo = new THREE.PlaneGeometry(0.1, 0.44, 3, 8);
+    const sTailGeo = new THREE.PlaneGeometry(0.1, 0.44, 2, 5);
     sTailGeo.translate(0, -0.22, 0);
     const stPos = sTailGeo.attributes.position;
     for (let i = 0; i < stPos.count; i++) {
@@ -713,16 +784,16 @@ export class Player {
       pauldron.rotation.z = side * -0.42;
 
       const cap = new THREE.Mesh(
-        new THREE.SphereGeometry(0.175, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.58),
+        new THREE.SphereGeometry(0.175, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.58),
         this.matLeather
       );
       cap.scale.set(1.08, 0.88, 1.12);
-      cap.castShadow = true;
+      cap.castShadow = !this.isMobile;
       pauldron.add(cap);
 
       // Multi-layered soft fur collar trim
       for (let f = -2; f <= 2; f++) {
-        const furTuft = new THREE.Mesh(new THREE.SphereGeometry(0.056 - Math.abs(f) * 0.005, 10, 8), this.matFur);
+        const furTuft = new THREE.Mesh(new THREE.SphereGeometry(0.056 - Math.abs(f) * 0.005, 7, 5), this.matFur);
         furTuft.scale.set(1.25, 0.68, 1.35);
         furTuft.position.set(side * -0.02, 0.135, f * 0.055);
         pauldron.add(furTuft);
@@ -744,13 +815,13 @@ export class Player {
     this.headGroup.position.set(0, 0.57, -0.02);
     this.torsoGroup.add(this.headGroup);
 
-    const cranium = new THREE.Mesh(makeSculptedSkullGeometry(), this.matSkin);
-    cranium.castShadow = true;
+    const cranium = new THREE.Mesh(makeSculptedSkullGeometry(this.isMobile ? 12 : 16, this.isMobile ? 10 : 12), this.matSkin);
+    cranium.castShadow = !this.isMobile;
     this.headGroup.add(cranium);
 
     // Sculpted nose bridge & tip
     const noseBridge = new THREE.Mesh(
-      makeLatheGeometry([[0.018, -0.028], [0.013, 0.0], [0.01, 0.032]], 10, 0.85, 1.2),
+      makeLatheGeometry([[0.018, -0.028], [0.013, 0.0], [0.01, 0.032]], 8, 0.85, 1.2),
       this.matSkin
     );
     noseBridge.position.set(0, -0.002, -0.145);
@@ -758,17 +829,17 @@ export class Player {
     this.headGroup.add(noseBridge);
 
     // Sculpted lips
-    const upperLip = new THREE.Mesh(new THREE.SphereGeometry(0.022, 10, 8), matLip);
+    const upperLip = new THREE.Mesh(new THREE.SphereGeometry(0.022, 8, 6), matLip);
     upperLip.scale.set(1.45, 0.36, 0.65);
     upperLip.position.set(0, -0.068, -0.138);
-    const lowerLip = new THREE.Mesh(new THREE.SphereGeometry(0.02, 10, 8), matLip);
+    const lowerLip = new THREE.Mesh(new THREE.SphereGeometry(0.02, 8, 6), matLip);
     lowerLip.scale.set(1.28, 0.38, 0.65);
     lowerLip.position.set(0, -0.08, -0.135);
     this.headGroup.add(upperLip, lowerLip);
 
     // Ears & Multi-Layered Eyes (Sclera+Iris+Pupil + Glossy Cornea Dome)
     for (const side of [-1, 1]) {
-      const ear = new THREE.Mesh(new THREE.SphereGeometry(0.028, 10, 8), this.matSkin);
+      const ear = new THREE.Mesh(new THREE.SphereGeometry(0.028, 7, 6), this.matSkin);
       ear.scale.set(0.45, 1.35, 0.8);
       ear.position.set(side * 0.138, -0.01, 0.01);
       ear.rotation.y = side * 0.28;
@@ -783,19 +854,19 @@ export class Player {
       lash.position.set(side * 0.048, 0.029, -0.132);
       this.headGroup.add(lash);
 
-      const eyeBall = new THREE.Mesh(new THREE.SphereGeometry(0.02, 12, 10), this.matEyeIris);
+      const eyeBall = new THREE.Mesh(new THREE.SphereGeometry(0.02, 8, 6), this.matEyeIris);
       eyeBall.position.set(side * 0.048, 0.019, -0.125);
       // Orient textured iris (+Y / front UV) cleanly forward toward -Z
       eyeBall.rotation.y = -Math.PI / 2;
       this.headGroup.add(eyeBall);
 
-      const cornea = new THREE.Mesh(new THREE.SphereGeometry(0.0215, 12, 10), this.matCornea);
+      const cornea = new THREE.Mesh(new THREE.SphereGeometry(0.0215, 8, 6), this.matCornea);
       cornea.position.copy(eyeBall.position);
       this.headGroup.add(cornea);
     }
 
     // Natural layered wavy/curly dark hair strands sculpted around crown, temples & swept to the side
-    const hairCap = new THREE.Mesh(new THREE.SphereGeometry(0.155, 18, 14, 0, Math.PI * 2, 0, Math.PI * 0.56), this.matHair);
+    const hairCap = new THREE.Mesh(new THREE.SphereGeometry(0.155, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.56), this.matHair);
     hairCap.position.set(0.01, 0.022, 0.012);
     hairCap.rotation.x = 0.22;
     this.headGroup.add(hairCap);
@@ -812,8 +883,8 @@ export class Player {
     ];
     for (const pts of strandPaths) {
       const curve = new THREE.CatmullRomCurve3(pts.map(([x, y, z]) => new THREE.Vector3(x, y, z)));
-      const lock = new THREE.Mesh(new THREE.TubeGeometry(curve, 12, 0.032, 7, false), this.matHair);
-      lock.castShadow = true;
+      const lock = new THREE.Mesh(new THREE.TubeGeometry(curve, 8, 0.032, 5, false), this.matHair);
+      lock.castShadow = !this.isMobile;
       this.headGroup.add(lock);
     }
     const curlNodes = [
@@ -822,40 +893,38 @@ export class Player {
       [-0.08, 0.04, 0.12, 0.044], [0.0, 0.0, 0.14, 0.048]
     ];
     for (const [cx, cy, cz, r] of curlNodes) {
-      const c = new THREE.Mesh(new THREE.SphereGeometry(r, 10, 8), this.matHair);
+      const c = new THREE.Mesh(new THREE.SphereGeometry(r, 6, 5), this.matHair);
       c.position.set(cx, cy, cz);
       this.headGroup.add(c);
     }
 
     // 3. Articulated Muscular Arms (Upper Arm -> Elbow Forearm Pivot -> Sculpted Hand + Articulated Fingers)
+    const armSleeveGeo = makeLatheGeometry([[0.078, 0.0], [0.082, -0.09], [0.072, -0.19]], 8);
+    const armBicepGeo = makeLatheGeometry([[0.066, -0.24], [0.062, -0.28], [0.058, -0.31]], 8);
+    const armBracerGeo = makeLatheGeometry([[0.062, -0.02], [0.066, -0.11], [0.052, -0.22]], 8);
+    const fingerGeo = new THREE.CylinderGeometry(0.01, 0.009, 0.048, 5);
     const buildArm = (side) => {
       const arm = new THREE.Group();
       arm.position.set(side * 0.34, 0.25, 0);
       this.torsoGroup.add(arm);
 
-      const shoulderCap = new THREE.Mesh(new THREE.SphereGeometry(0.078, 12, 10), this.matTunic);
+      const shoulderCap = new THREE.Mesh(new THREE.SphereGeometry(0.078, 8, 6), this.matTunic);
       arm.add(shoulderCap);
 
-      const sleeve = new THREE.Mesh(
-        makeLatheGeometry([[0.078, 0.0], [0.082, -0.09], [0.072, -0.19]], 12),
-        this.matTunic
-      );
-      sleeve.castShadow = true;
+      const sleeve = new THREE.Mesh(armSleeveGeo, this.matTunic);
+      sleeve.castShadow = !this.isMobile;
       arm.add(sleeve);
 
       // Blue-and-brown woven patterned armband
-      const bandBlue = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.073, 0.045, 12), this.matArmbandBlue);
+      const bandBlue = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.073, 0.045, 8), this.matArmbandBlue);
       bandBlue.position.y = -0.205;
       arm.add(bandBlue);
 
-      const bandBrown = new THREE.Mesh(new THREE.CylinderGeometry(0.073, 0.068, 0.032, 12), this.matLeather);
+      const bandBrown = new THREE.Mesh(new THREE.CylinderGeometry(0.073, 0.068, 0.032, 8), this.matLeather);
       bandBrown.position.y = -0.238;
       arm.add(bandBrown);
 
-      const bicepSkin = new THREE.Mesh(
-        makeLatheGeometry([[0.066, -0.24], [0.062, -0.28], [0.058, -0.31]], 12),
-        this.matSkin
-      );
+      const bicepSkin = new THREE.Mesh(armBicepGeo, this.matSkin);
       arm.add(bicepSkin);
 
       // Articulated Elbow / Forearm Pivot
@@ -863,15 +932,12 @@ export class Player {
       forearm.position.set(0, -0.3, 0);
       arm.add(forearm);
 
-      const elbowCap = new THREE.Mesh(new THREE.SphereGeometry(0.056, 10, 8), this.matSkin);
+      const elbowCap = new THREE.Mesh(new THREE.SphereGeometry(0.056, 7, 6), this.matSkin);
       forearm.add(elbowCap);
 
       // Stitched Leather Forearm Bracer + Glowing Cyan Runic Plate
-      const bracer = new THREE.Mesh(
-        makeLatheGeometry([[0.062, -0.02], [0.066, -0.11], [0.052, -0.22]], 12),
-        this.matLeather
-      );
-      bracer.castShadow = true;
+      const bracer = new THREE.Mesh(armBracerGeo, this.matLeather);
+      bracer.castShadow = !this.isMobile;
       forearm.add(bracer);
 
       const bracerRim = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.135, 0.068), this.matSilver);
@@ -887,7 +953,7 @@ export class Player {
       handGroup.position.set(0, -0.255, 0);
       forearm.add(handGroup);
 
-      const wrist = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.04, 0.05, 10), this.matSkin);
+      const wrist = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.04, 0.05, 8), this.matSkin);
       wrist.position.y = 0.02;
       handGroup.add(wrist);
 
@@ -895,13 +961,13 @@ export class Player {
       palm.position.y = -0.015;
       handGroup.add(palm);
 
-      const thumb = new THREE.Mesh(new THREE.CapsuleGeometry ? new THREE.CapsuleGeometry(0.012, 0.032, 4, 6) : new THREE.CylinderGeometry(0.012, 0.011, 0.045, 6), this.matSkin);
+      const thumb = new THREE.Mesh(fingerGeo, this.matSkin);
       thumb.position.set(-side * 0.032, -0.02, -0.028);
       thumb.rotation.set(0.6, 0, side * 0.45);
       handGroup.add(thumb);
 
       for (let f = 0; f < 4; f++) {
-        const finger = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.009, 0.048, 6), this.matSkin);
+        const finger = new THREE.Mesh(fingerGeo, this.matSkin);
         finger.position.set(side * 0.024, -0.048, -0.026 + f * 0.017);
         finger.rotation.z = side * 0.85;
         handGroup.add(finger);
@@ -1030,19 +1096,18 @@ export class Player {
     bootFootGeo.rotateY(Math.PI / 2); // Maps shape X -> -Z forward!
     bootFootGeo.computeVertexNormals();
 
+    const thighGeo = makeLatheGeometry([[0.108, 0.0], [0.1, -0.15], [0.08, -0.34]], 10);
+    const bootShaftGeo = makeLatheGeometry([[0.084, -0.02], [0.088, -0.14], [0.068, -0.33]], 10);
     const makeLeg = (side) => {
       const leg = new THREE.Group();
       leg.position.set(side * 0.145, 0.74, 0);
 
-      const hipCap = new THREE.Mesh(new THREE.SphereGeometry(0.105, 12, 10), this.matPants);
+      const hipCap = new THREE.Mesh(new THREE.SphereGeometry(0.105, 8, 6), this.matPants);
       hipCap.scale.set(1.0, 0.9, 1.0);
       leg.add(hipCap);
 
-      const thigh = new THREE.Mesh(
-        makeLatheGeometry([[0.108, 0.0], [0.1, -0.15], [0.08, -0.34]], 14),
-        this.matPants
-      );
-      thigh.castShadow = true;
+      const thigh = new THREE.Mesh(thighGeo, this.matPants);
+      thigh.castShadow = !this.isMobile;
       leg.add(thigh);
 
       // Side-thigh leather armor plate + glowing cyan runic plate
@@ -1059,7 +1124,7 @@ export class Player {
       shin.position.set(0, -0.35, 0);
       leg.add(shin);
 
-      const kneeGuard = new THREE.Mesh(new THREE.SphereGeometry(0.072, 10, 8), this.matLeather);
+      const kneeGuard = new THREE.Mesh(new THREE.SphereGeometry(0.072, 7, 6), this.matLeather);
       kneeGuard.scale.set(0.95, 1.05, 0.88);
       kneeGuard.position.set(0, 0, -0.038);
       shin.add(kneeGuard);
@@ -1069,15 +1134,12 @@ export class Player {
       shin.add(kneeRim);
 
       // Tall strapped brown leather boot calf
-      const bootShaft = new THREE.Mesh(
-        makeLatheGeometry([[0.084, -0.02], [0.088, -0.14], [0.068, -0.33]], 14),
-        this.matBoot
-      );
-      bootShaft.castShadow = true;
+      const bootShaft = new THREE.Mesh(bootShaftGeo, this.matBoot);
+      bootShaft.castShadow = !this.isMobile;
       shin.add(bootShaft);
 
       for (let b = 0; b < 3; b++) {
-        const strap = new THREE.Mesh(new THREE.CylinderGeometry(0.087 - b * 0.005, 0.087 - b * 0.005, 0.024, 12), this.matBootStrap);
+        const strap = new THREE.Mesh(new THREE.CylinderGeometry(0.087 - b * 0.005, 0.087 - b * 0.005, 0.024, 8), this.matBootStrap);
         strap.position.y = -0.08 - b * 0.088;
         shin.add(strap);
 
@@ -1508,13 +1570,19 @@ export class Player {
   }
 
   _clearBolts() {
-    for (const b of this.bolts) this.scene.remove(b.mesh);
-    this.bolts = [];
+    for (const b of this.bolts) {
+      b.active = false;
+      b.mesh.visible = false;
+    }
+    this.bolts.length = 0;
   }
 
   _clearFireWaves() {
-    for (const w of this.fireWaves) this.scene.remove(w.mesh);
-    this.fireWaves = [];
+    for (const w of this.fireWaves) {
+      w.active = false;
+      w.mesh.visible = false;
+    }
+    this.fireWaves.length = 0;
   }
 
   get position() {
@@ -1848,32 +1916,30 @@ export class Player {
       this.yaw = cameraYaw;
     }
 
-    const muzzle = new THREE.Vector3(
+    const muzzle = _pTmp3.set(
       this.root.position.x - Math.cos(this.yaw) * 0.36 - Math.sin(this.yaw) * 0.55,
       this.root.position.y + (this.crouching ? 1.0 : 1.38),
       this.root.position.z + Math.sin(this.yaw) * 0.36 - Math.cos(this.yaw) * 0.55
     );
     const dir = _toTarget.subVectors(targetPos, muzzle).normalize();
 
-    const boltColor = isStorm
-      ? 0x8cf4ff
+    const matKey = isStorm
+      ? 'storm'
       : this.activeGem === 'frost'
-        ? 0x3ee8ff
+        ? 'frost'
         : this.activeGem === 'lightning'
-          ? 0xa882ff
+          ? 'lightning'
           : this.activeGem === 'vampiric'
-            ? 0xff3658
-            : 0x28f5ff;
-    const mesh = new THREE.Mesh(
-      new THREE.CylinderGeometry(isStorm ? 0.056 : 0.036, isStorm ? 0.056 : 0.036, isStorm ? 1.18 : 0.95, 6),
-      new THREE.MeshBasicMaterial({ color: boltColor })
-    );
-    mesh.rotation.x = Math.PI / 2;
-    const grp = new THREE.Group();
-    grp.add(mesh);
-    grp.position.copy(muzzle);
-    grp.lookAt(_pTmp2.copy(muzzle).add(dir));
-    this.scene.add(grp);
+            ? 'vampiric'
+            : 'default';
+    const slot = this.boltPool.find((b) => !b.active) || this.boltPool[0];
+    slot.mesh.material = this.boltMats[matKey];
+    slot.mesh.scale.set(isStorm ? 1.55 : 1, isStorm ? 1.55 : 1, isStorm ? 1.24 : 1);
+    slot.pos.copy(muzzle);
+    slot.vel.copy(dir).multiplyScalar(isStorm ? 94 : 82);
+    slot.mesh.position.copy(muzzle);
+    slot.mesh.lookAt(_pTmp2.copy(muzzle).add(dir));
+    slot.mesh.visible = true;
 
     const buffDmgMul =
       (this.overchargeTimer > 0 ? 1.25 : 1.0) *
@@ -1882,16 +1948,15 @@ export class Player {
       (isStorm ? 1.38 : 1.0);
     const baseDmg = 129 * this.dmgMult * buffDmgMul * (1 + (this.weaponTier - 1) * 0.2);
     const { dmg, isCrit } = this.rollDamage(baseDmg);
-    this.bolts.push({
-      mesh: grp,
-      pos: muzzle,
-      vel: dir.multiplyScalar(isStorm ? 94 : 82),
-      dmg,
-      isCrit,
-      isStormArc: isStorm,
-      target: lockTarget,
-      life: 1.25
-    });
+    slot.dmg = dmg;
+    slot.isCrit = isCrit;
+    slot.isStormArc = isStorm;
+    slot.target = lockTarget;
+    slot.life = 1.25;
+    if (!slot.active) {
+      slot.active = true;
+      this.bolts.push(slot);
+    }
     this.audio.playRifleShot?.();
     this.vfx.spawnBurst(muzzle, isStorm ? 7 : 5, isStorm ? 'electric' : 'cyan', 4.5, 2);
     return true;
@@ -1976,7 +2041,7 @@ export class Player {
                 : this.activeGem === 'vampiric'
                   ? 'crimson'
                   : 'gold';
-        this.vfx.spawnBurst(this.root.position.clone().add(new THREE.Vector3(0, 1.35, 0)), 1, sparkKind, 2.8, 2);
+        this.vfx.spawnBurst(_pTmp.set(this.root.position.x, this.root.position.y + 1.35, this.root.position.z), 1, sparkKind, 2.8, 2);
       }
     }
 
@@ -2337,7 +2402,7 @@ export class Player {
           b.target.position.z - b.pos.z
         ).normalize().multiplyScalar(82);
         b.vel.lerp(desired, Math.min(1, dt * 10));
-        b.mesh.lookAt(b.pos.clone().add(b.vel));
+        b.mesh.lookAt(_pTmp2.copy(b.pos).add(b.vel));
       }
 
       b.pos.addScaledVector(b.vel, dt);
@@ -2387,38 +2452,27 @@ export class Player {
       }
 
       if (hit) {
-        this.scene.remove(b.mesh);
+        b.active = false;
+        b.mesh.visible = false;
         this.bolts.splice(i, 1);
       }
     }
   }
 
   _spawnFireWave(fwdX, fwdZ, dmg) {
-    const grp = new THREE.Group();
-    const arc = new THREE.Mesh(
-      new THREE.TorusGeometry(1.15, 0.14, 6, 14, Math.PI * 0.82),
-      new THREE.MeshBasicMaterial({ color: 0xff7722, transparent: true, opacity: 0.92 })
-    );
-    arc.rotation.x = Math.PI / 2;
-    arc.rotation.z = -Math.PI * 0.91;
-    const core = new THREE.Mesh(
-      new THREE.TorusGeometry(1.05, 0.07, 5, 12, Math.PI * 0.72),
-      new THREE.MeshBasicMaterial({ color: 0xffe484 })
-    );
-    core.rotation.x = Math.PI / 2;
-    core.rotation.z = -Math.PI * 0.86;
-    grp.add(arc, core);
-    grp.position.set(this.root.position.x + fwdX * 1.1, 0.38, this.root.position.z + fwdZ * 1.1);
-    grp.rotation.y = Math.atan2(-fwdX, -fwdZ);
-    this.scene.add(grp);
-    this.fireWaves.push({
-      mesh: grp,
-      pos: grp.position.clone(),
-      vel: new THREE.Vector3(fwdX * 22, 0, fwdZ * 22),
-      dmg,
-      life: 0.68,
-      hitSet: new Set()
-    });
+    const slot = this.fireWavePool.find((w) => !w.active) || this.fireWavePool[0];
+    slot.pos.set(this.root.position.x + fwdX * 1.1, 0.38, this.root.position.z + fwdZ * 1.1);
+    slot.mesh.rotation.y = Math.atan2(-fwdX, -fwdZ);
+    slot.mesh.scale.set(1, 1, 1);
+    slot.vel.set(fwdX * 22, 0, fwdZ * 22);
+    slot.dmg = dmg;
+    slot.life = 0.68;
+    slot.hitSet.clear();
+    slot.mesh.visible = true;
+    if (!slot.active) {
+      slot.active = true;
+      this.fireWaves.push(slot);
+    }
   }
 
   _updateFireWaves(dt, world, enemies, callbacks) {
@@ -2426,7 +2480,6 @@ export class Player {
       const w = this.fireWaves[i];
       w.life -= dt;
       w.pos.addScaledVector(w.vel, dt);
-      w.mesh.position.copy(w.pos);
       const scale = 1.0 + (0.68 - w.life) * 1.35;
       w.mesh.scale.set(scale, 1, scale);
       if (Math.random() < 0.55) {
@@ -2447,7 +2500,8 @@ export class Player {
       }
 
       if (w.life <= 0) {
-        this.scene.remove(w.mesh);
+        w.active = false;
+        w.mesh.visible = false;
         this.fireWaves.splice(i, 1);
       }
     }

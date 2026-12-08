@@ -15,10 +15,20 @@ import {
 const _proj = new THREE.Vector3();
 const _enTmpA = new THREE.Vector3();
 const _enTmpB = new THREE.Vector3();
+const _enDir = new THREE.Vector3();
 const _raiderMatCache = new Map();
+const _raiderGeoCache = {};
+const _enContactGeo = new THREE.CircleGeometry(1, 10);
+_enContactGeo.rotateX(-Math.PI / 2);
+const _enContactMat = new THREE.MeshBasicMaterial({
+  color: 0x09120e,
+  transparent: true,
+  opacity: 0.4,
+  depthWrite: false
+});
 
-function getSharedRaiderMats(type, isValk) {
-  const key = `${type}_${isValk ? 1 : 0}`;
+function getSharedRaiderMats(type, isValk, isMobile = false) {
+  const key = `${type}_${isValk ? 1 : 0}_${isMobile ? 1 : 0}`;
   if (_raiderMatCache.has(key)) return _raiderMatCache.get(key);
 
   const isRegion = type === 'regionboss';
@@ -136,17 +146,54 @@ function getSharedRaiderMats(type, isValk) {
       metalness: 0.1
     }),
     eyeBallMat: new THREE.MeshBasicMaterial({ map: getEyeTexture(eyeHex) }),
-    corneaMat: new THREE.MeshPhysicalMaterial({
-      color: 0xffffff,
-      transparent: true,
-      opacity: 0.24,
-      roughness: 0.04,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.04
-    })
+    corneaMat: isMobile
+      ? new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.18 })
+      : new THREE.MeshPhysicalMaterial({
+          color: 0xffffff,
+          transparent: true,
+          opacity: 0.24,
+          roughness: 0.04,
+          clearcoat: 1.0,
+          clearcoatRoughness: 0.04
+        })
   };
   _raiderMatCache.set(key, mats);
   return mats;
+}
+
+function getRaiderSharedPrimitiveGeos() {
+  if (_raiderGeoCache.ready) return _raiderGeoCache;
+  _raiderGeoCache.ready = true;
+  const makeLimbGeo = (rTop, rMid, rBot, len) => {
+    const pts = [
+      new THREE.Vector2(0.001, 0),
+      new THREE.Vector2(rTop, 0.02 * len),
+      new THREE.Vector2(rTop * 1.06, 0.28 * len),
+      new THREE.Vector2(rMid, 0.55 * len),
+      new THREE.Vector2(rBot * 1.02, 0.85 * len),
+      new THREE.Vector2(rBot, len)
+    ];
+    const g = new THREE.LatheGeometry(pts, 8);
+    g.translate(0, -len, 0);
+    return g;
+  };
+  _raiderGeoCache.upperArmGeo = makeLimbGeo(0.078, 0.068, 0.058, 0.28);
+  _raiderGeoCache.forearmGeo = makeLimbGeo(0.056, 0.052, 0.042, 0.25);
+  _raiderGeoCache.thighGeo = makeLimbGeo(0.105, 0.088, 0.072, 0.34);
+  _raiderGeoCache.shinGeo = makeLimbGeo(0.070, 0.065, 0.048, 0.34);
+  _raiderGeoCache.bracerGeo = new THREE.CylinderGeometry(0.058, 0.046, 0.17, 8);
+  _raiderGeoCache.greaveGeo = new THREE.CylinderGeometry(0.068, 0.052, 0.24, 8);
+  _raiderGeoCache.handGeo = new THREE.SphereGeometry(0.048, 6, 5);
+  _raiderGeoCache.kneeGeo = new THREE.SphereGeometry(0.074, 7, 5);
+  _raiderGeoCache.bootGeo = new THREE.BoxGeometry(0.105, 0.085, 0.22);
+  _raiderGeoCache.craniumGeo = new THREE.SphereGeometry(0.145, 10, 8);
+  _raiderGeoCache.jawGeo = new THREE.CylinderGeometry(0.108, 0.072, 0.12, 8);
+  _raiderGeoCache.noseGeo = new THREE.ConeGeometry(0.021, 0.058, 5);
+  _raiderGeoCache.eyeSocketGeo = new THREE.SphereGeometry(0.024, 6, 5);
+  _raiderGeoCache.eyeBallGeo = new THREE.SphereGeometry(0.021, 7, 5);
+  _raiderGeoCache.telegraphGeo = new THREE.OctahedronGeometry(0.24, 0);
+  _raiderGeoCache.eyeDarkMat = new THREE.MeshBasicMaterial({ color: 0x160e0c });
+  return _raiderGeoCache;
 }
 
 function shortestAngleDiff(current, target) {
@@ -199,10 +246,11 @@ const ARCHETYPE_NAMES = {
  *  - 'regionboss': Elite Region Boss for Boss Duel mode (Solar Colossus & Frostflame Valkyrie)
  */
 class Raider {
-  constructor(scene, vfx, world, barContainer, type, spawnPos, index, customName = null, hpScale = 1) {
+  constructor(scene, vfx, world, barContainer, type, spawnPos, index, customName = null, hpScale = 1, isMobile = false) {
     this.scene = scene;
     this.vfx = vfx;
     this.world = world;
+    this.isMobile = Boolean(isMobile);
     this.type = type === 'rusher' ? 'blade' : type;
     this.isBoss = this.type === 'regionboss';
     this.isVoidKing = false;
@@ -268,6 +316,12 @@ class Raider {
     this.root.rotation.y = this.yaw;
     scene.add(this.root);
 
+    this.contactShadow = new THREE.Mesh(_enContactGeo, _enContactMat);
+    this.contactShadow.position.y = 0.03;
+    this.contactShadow.scale.setScalar(this.radius * 1.15);
+    this.contactShadow.visible = this.isMobile;
+    this.root.add(this.contactShadow);
+
     this.visual = new THREE.Group();
     this.root.add(this.visual);
     this._buildMesh();
@@ -289,7 +343,7 @@ class Raider {
     this.deathTimer = 0;
     this.removed = false;
 
-    // Floating HP bar
+    // Floating HP bar (dirty-checked for zero DOM thrash)
     this.barEl = document.createElement('div');
     this.barEl.className = 'enemy-bar hidden';
     const barClass =
@@ -297,6 +351,9 @@ class Raider {
     this.barEl.innerHTML = `<div class="enemy-bar-fill ${barClass}"></div>`;
     barContainer.appendChild(this.barEl);
     this.barFill = this.barEl.querySelector('.enemy-bar-fill');
+    this._barHidden = true;
+    this._barTransform = '';
+    this._barWidth = '100%';
   }
 
   _buildMesh() {
@@ -323,27 +380,13 @@ class Raider {
       hornMat,
       eyeBallMat,
       corneaMat
-    } = getSharedRaiderMats(this.type, isValk);
+    } = getSharedRaiderMats(this.type, isValk, this.isMobile);
+    const prims = getRaiderSharedPrimitiveGeos();
 
     const castShadowObj = (o) => {
-      o.castShadow = true;
-      o.receiveShadow = true;
+      o.castShadow = !this.isMobile;
+      o.receiveShadow = !this.isMobile;
       return o;
-    };
-
-    // Anatomical Lathe limb helper
-    const makeLimbGeo = (rTop, rMid, rBot, len) => {
-      const pts = [
-        new THREE.Vector2(0.001, 0),
-        new THREE.Vector2(rTop, 0.02 * len),
-        new THREE.Vector2(rTop * 1.06, 0.28 * len),
-        new THREE.Vector2(rMid, 0.55 * len),
-        new THREE.Vector2(rBot * 1.02, 0.85 * len),
-        new THREE.Vector2(rBot, len)
-      ];
-      const g = new THREE.LatheGeometry(pts, 12);
-      g.translate(0, -len, 0);
-      return g;
     };
 
     // ========================================================
@@ -353,53 +396,59 @@ class Raider {
     this.torso.position.y = 1.02;
     this.visual.add(this.torso);
 
-    const torsoPts = isValk
-      ? [
-          new THREE.Vector2(0.001, -0.34),
-          new THREE.Vector2(0.20, -0.32),
-          new THREE.Vector2(0.165, -0.10),
-          new THREE.Vector2(0.21, 0.08),
-          new THREE.Vector2(0.25, 0.26),
-          new THREE.Vector2(0.13, 0.35),
-          new THREE.Vector2(0.082, 0.44),
-          new THREE.Vector2(0.001, 0.46)
-        ]
-      : [
-          new THREE.Vector2(0.001, -0.34),
-          new THREE.Vector2(0.23, -0.32),
-          new THREE.Vector2(0.21, -0.09),
-          new THREE.Vector2(0.28, 0.14),
-          new THREE.Vector2(0.305, 0.27),
-          new THREE.Vector2(0.15, 0.36),
-          new THREE.Vector2(0.095, 0.45),
-          new THREE.Vector2(0.001, 0.47)
-        ];
-    const chestGeo = new THREE.LatheGeometry(torsoPts, 18);
-    const chest = castShadowObj(new THREE.Mesh(chestGeo, isMarksman ? leatherMat : clothMat));
+    const chestKey = `chest_${isValk ? 1 : 0}`;
+    if (!_raiderGeoCache[chestKey]) {
+      const torsoPts = isValk
+        ? [
+            new THREE.Vector2(0.001, -0.34),
+            new THREE.Vector2(0.20, -0.32),
+            new THREE.Vector2(0.165, -0.10),
+            new THREE.Vector2(0.21, 0.08),
+            new THREE.Vector2(0.25, 0.26),
+            new THREE.Vector2(0.13, 0.35),
+            new THREE.Vector2(0.082, 0.44),
+            new THREE.Vector2(0.001, 0.46)
+          ]
+        : [
+            new THREE.Vector2(0.001, -0.34),
+            new THREE.Vector2(0.23, -0.32),
+            new THREE.Vector2(0.21, -0.09),
+            new THREE.Vector2(0.28, 0.14),
+            new THREE.Vector2(0.305, 0.27),
+            new THREE.Vector2(0.15, 0.36),
+            new THREE.Vector2(0.095, 0.45),
+            new THREE.Vector2(0.001, 0.47)
+          ];
+      _raiderGeoCache[chestKey] = new THREE.LatheGeometry(torsoPts, 10);
+    }
+    const chest = castShadowObj(new THREE.Mesh(_raiderGeoCache[chestKey], isMarksman ? leatherMat : clothMat));
     chest.scale.set(isMini ? 1.12 : 1.02, 1, 0.72);
     this.torso.add(chest);
 
-    // Sculpted Breastplate / Harness
-    const platePts = isValk
-      ? [
-          new THREE.Vector2(0.18, -0.08),
-          new THREE.Vector2(0.225, 0.10),
-          new THREE.Vector2(0.26, 0.26),
-          new THREE.Vector2(0.15, 0.34)
-        ]
-      : [
-          new THREE.Vector2(0.225, -0.09),
-          new THREE.Vector2(0.295, 0.14),
-          new THREE.Vector2(0.32, 0.26),
-          new THREE.Vector2(0.175, 0.34)
-        ];
-    const breastplate = castShadowObj(new THREE.Mesh(new THREE.LatheGeometry(platePts, 16), armorMat));
+    const plateKey = `plate_${isValk ? 1 : 0}`;
+    if (!_raiderGeoCache[plateKey]) {
+      const platePts = isValk
+        ? [
+            new THREE.Vector2(0.18, -0.08),
+            new THREE.Vector2(0.225, 0.10),
+            new THREE.Vector2(0.26, 0.26),
+            new THREE.Vector2(0.15, 0.34)
+          ]
+        : [
+            new THREE.Vector2(0.225, -0.09),
+            new THREE.Vector2(0.295, 0.14),
+            new THREE.Vector2(0.32, 0.26),
+            new THREE.Vector2(0.175, 0.34)
+          ];
+      _raiderGeoCache[plateKey] = new THREE.LatheGeometry(platePts, 10);
+    }
+    const breastplate = castShadowObj(new THREE.Mesh(_raiderGeoCache[plateKey], armorMat));
     breastplate.scale.set(isMini ? 1.12 : 1.02, 1, 0.75);
     this.torso.add(breastplate);
 
     // Pectoral & Rune Chest Trim
     const chestPlateAccent = new THREE.Mesh(
-      new THREE.TorusGeometry(isValk ? 0.17 : 0.20, 0.022, 8, 16, Math.PI),
+      new THREE.TorusGeometry(isValk ? 0.17 : 0.20, 0.022, 5, 10, Math.PI),
       accentMat
     );
     chestPlateAccent.position.set(0, 0.15, -0.17);
@@ -408,13 +457,16 @@ class Raider {
 
     // Fur collar for Shield / MiniBoss / Valkyrie
     if (isMini || isShield) {
-      const collarPts = [
-        new THREE.Vector2(0.16, 0.30),
-        new THREE.Vector2(0.27, 0.33),
-        new THREE.Vector2(0.24, 0.39),
-        new THREE.Vector2(0.14, 0.36)
-      ];
-      const furCollar = castShadowObj(new THREE.Mesh(new THREE.LatheGeometry(collarPts, 18), furMat));
+      if (!_raiderGeoCache.collarGeo) {
+        const collarPts = [
+          new THREE.Vector2(0.16, 0.30),
+          new THREE.Vector2(0.27, 0.33),
+          new THREE.Vector2(0.24, 0.39),
+          new THREE.Vector2(0.14, 0.36)
+        ];
+        _raiderGeoCache.collarGeo = new THREE.LatheGeometry(collarPts, 10);
+      }
+      const furCollar = castShadowObj(new THREE.Mesh(_raiderGeoCache.collarGeo, furMat));
       furCollar.scale.set(1.12, 1, 0.85);
       this.torso.add(furCollar);
     }
@@ -529,16 +581,16 @@ class Raider {
     this.head.position.set(0, 0.56, 0);
     this.torso.add(this.head);
 
-    const cranium = castShadowObj(new THREE.Mesh(new THREE.SphereGeometry(0.145, 16, 14), skinMat));
+    const cranium = castShadowObj(new THREE.Mesh(prims.craniumGeo, skinMat));
     cranium.scale.set(0.92, 1.06, 0.98);
     this.head.add(cranium);
 
-    const jaw = new THREE.Mesh(new THREE.CylinderGeometry(0.108, 0.072, 0.12, 12), skinMat);
+    const jaw = new THREE.Mesh(prims.jawGeo, skinMat);
     jaw.scale.set(0.95, 1, 0.95);
     jaw.position.set(0, -0.075, -0.025);
     this.head.add(jaw);
 
-    const nose = new THREE.Mesh(new THREE.ConeGeometry(0.021, 0.058, 6), skinMat);
+    const nose = new THREE.Mesh(prims.noseGeo, skinMat);
     nose.rotation.x = -Math.PI * 0.38;
     nose.position.set(0, -0.005, -0.148);
     this.head.add(nose);
@@ -549,19 +601,17 @@ class Raider {
 
     // Scarred Cheek & Multi-layer PBR Eyes
     for (const s of [-1, 1]) {
-      const socket = new THREE.Mesh(
-        new THREE.SphereGeometry(0.024, 10, 8),
-        new THREE.MeshBasicMaterial({ color: 0x160e0c })
-      );
+      const socket = new THREE.Mesh(prims.eyeSocketGeo, prims.eyeDarkMat);
       socket.position.set(s * 0.045, 0.022, -0.118);
       this.head.add(socket);
 
-      const eyeBall = new THREE.Mesh(new THREE.SphereGeometry(0.021, 12, 10), eyeBallMat);
+      const eyeBall = new THREE.Mesh(prims.eyeBallGeo, eyeBallMat);
       eyeBall.position.set(s * 0.045, 0.022, -0.123);
       eyeBall.rotation.y = -Math.PI / 2;
       this.head.add(eyeBall);
 
-      const cornea = new THREE.Mesh(new THREE.SphereGeometry(0.0225, 12, 10), corneaMat);
+      const cornea = new THREE.Mesh(prims.eyeBallGeo, corneaMat);
+      cornea.scale.setScalar(1.07);
       cornea.position.copy(eyeBall.position);
       this.head.add(cornea);
 
@@ -660,7 +710,7 @@ class Raider {
     this.rightArm.position.set(isValk ? 0.34 : 0.38, 0.22, 0);
     this.torso.add(this.rightArm);
 
-    const upperArmGeo = makeLimbGeo(0.078, 0.068, 0.058, 0.28);
+    const upperArmGeo = prims.upperArmGeo;
     this.rightArm.add(castShadowObj(new THREE.Mesh(upperArmGeo, isBladeOrSkin(isMini, isMarksman, isShield, isValk) ? skinMat : clothMat)));
 
     function isBladeOrSkin(mini, marks, shd, valk) {
@@ -671,14 +721,14 @@ class Raider {
     this.rightForearm.position.set(0, -0.27, 0);
     this.rightArm.add(this.rightForearm);
 
-    const forearmGeo = makeLimbGeo(0.056, 0.052, 0.042, 0.25);
+    const forearmGeo = prims.forearmGeo;
     this.rightForearm.add(castShadowObj(new THREE.Mesh(forearmGeo, skinMat)));
 
-    const rBracer = castShadowObj(new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.046, 0.17, 10), leatherMat));
+    const rBracer = castShadowObj(new THREE.Mesh(prims.bracerGeo, leatherMat));
     rBracer.position.y = -0.14;
     this.rightForearm.add(rBracer);
 
-    const rHand = castShadowObj(new THREE.Mesh(new THREE.SphereGeometry(0.048, 8, 8), leatherMat));
+    const rHand = castShadowObj(new THREE.Mesh(prims.handGeo, leatherMat));
     rHand.position.set(0, -0.25, -0.01);
     this.rightForearm.add(rHand);
 
@@ -794,11 +844,11 @@ class Raider {
     this.leftArm.add(this.leftForearm);
     this.leftForearm.add(castShadowObj(new THREE.Mesh(forearmGeo, skinMat)));
 
-    const lBracer = castShadowObj(new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.046, 0.17, 10), leatherMat));
+    const lBracer = castShadowObj(new THREE.Mesh(prims.bracerGeo, leatherMat));
     lBracer.position.y = -0.14;
     this.leftForearm.add(lBracer);
 
-    const lHand = castShadowObj(new THREE.Mesh(new THREE.SphereGeometry(0.048, 8, 8), leatherMat));
+    const lHand = castShadowObj(new THREE.Mesh(prims.handGeo, leatherMat));
     lHand.position.set(0, -0.25, -0.01);
     this.leftForearm.add(lHand);
 
@@ -851,35 +901,33 @@ class Raider {
       opacity: 0,
       depthWrite: false
     });
-    this.telegraphOrb = new THREE.Mesh(new THREE.OctahedronGeometry(0.24, 0), this.telegraphMat);
+    this.telegraphOrb = new THREE.Mesh(prims.telegraphGeo, this.telegraphMat);
     this.telegraphOrb.position.set(0, -0.22, -0.92);
     this.rightForearm.add(this.telegraphOrb);
 
     // ========================================================
     // LEGS + ARTICULATED KNEES & GREAVES / BOOTS
     // ========================================================
-    const thighGeo = makeLimbGeo(0.105, 0.088, 0.072, 0.34);
-    const shinGeo = makeLimbGeo(0.070, 0.065, 0.048, 0.34);
     const buildLeg = (xSign) => {
       const hip = new THREE.Group();
       hip.position.set(xSign * 0.14, 0.68, 0);
       this.visual.add(hip);
-      hip.add(castShadowObj(new THREE.Mesh(thighGeo, clothMat)));
+      hip.add(castShadowObj(new THREE.Mesh(prims.thighGeo, clothMat)));
 
-      const knee = castShadowObj(new THREE.Mesh(new THREE.SphereGeometry(0.074, 10, 8), armorMat));
+      const knee = castShadowObj(new THREE.Mesh(prims.kneeGeo, armorMat));
       knee.position.set(0, -0.34, -0.01);
       hip.add(knee);
 
       const shin = new THREE.Group();
       shin.position.set(0, -0.34, 0);
       hip.add(shin);
-      shin.add(castShadowObj(new THREE.Mesh(shinGeo, leatherMat)));
+      shin.add(castShadowObj(new THREE.Mesh(prims.shinGeo, leatherMat)));
 
-      const greave = castShadowObj(new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.052, 0.24, 10), armorMat));
+      const greave = castShadowObj(new THREE.Mesh(prims.greaveGeo, armorMat));
       greave.position.y = -0.17;
       shin.add(greave);
 
-      const boot = castShadowObj(new THREE.Mesh(new THREE.BoxGeometry(0.105, 0.085, 0.22), leatherMat));
+      const boot = castShadowObj(new THREE.Mesh(prims.bootGeo, leatherMat));
       boot.position.set(0, -0.32, -0.05);
       shin.add(boot);
 
@@ -1033,7 +1081,7 @@ class Raider {
         this.telegraphMat.opacity = 0;
         audio?.playBossStagger?.();
         this.vfx.spawnCallout(
-          new THREE.Vector3(this.root.position.x, this.headY + 0.9, this.root.position.z),
+          _enTmpA.set(this.root.position.x, this.headY + 0.9, this.root.position.z),
           'STAGGERED · EXECUTE [E]!',
           'callout-crit',
           1.1
@@ -1053,11 +1101,15 @@ class Raider {
     this.state = 'dead';
     this.deathTimer = 0;
     this.telegraphMat.opacity = 0;
-    this.barEl.classList.add('hidden');
+    this.contactShadow.visible = false;
+    if (!this._barHidden) {
+      this._barHidden = true;
+      this.barEl.classList.add('hidden');
+    }
     audio?.playEnemyDeath?.();
     this.vfx.spawnBurst(
-      new THREE.Vector3(this.root.position.x, 1.1, this.root.position.z),
-      this.isMiniBoss ? 28 : 18,
+      _enTmpA.set(this.root.position.x, 1.1, this.root.position.z),
+      this.isMiniBoss ? 24 : 14,
       'orange',
       this.isMiniBoss ? 9.5 : 7.5
     );
@@ -1311,8 +1363,8 @@ class Raider {
             this.state = 'windup';
             this.stateTimer = 0;
             this.vfx.spawnWarningLine(
-              new THREE.Vector3(this.root.position.x, 1.8, this.root.position.z),
-              player.position.clone().add(new THREE.Vector3(0, 1.2, 0)),
+              _enTmpA.set(this.root.position.x, 1.8, this.root.position.z),
+              _enTmpB.set(player.position.x, player.position.y + 1.2, player.position.z),
               { color: 0xff9f1c, duration: 0.65 }
             );
           }
@@ -1441,29 +1493,46 @@ class Raider {
   }
 
   updateHudProjection(camera, w, h) {
+    const hideBar = () => {
+      if (!this._barHidden) {
+        this._barHidden = true;
+        this.barEl.classList.add('hidden');
+      }
+    };
     if (!this.isAlive()) {
-      this.barEl.classList.add('hidden');
+      hideBar();
       return;
     }
     const dist = camera.position.distanceTo(this.root.position);
     if (dist > 36) {
-      this.barEl.classList.add('hidden');
+      hideBar();
       return;
     }
     _proj.set(this.root.position.x, this.headY + 0.55, this.root.position.z).project(camera);
     if (_proj.z > 1) {
-      this.barEl.classList.add('hidden');
+      hideBar();
       return;
     }
     const sx = (_proj.x * 0.5 + 0.5) * w;
     const sy = (-_proj.y * 0.5 + 0.5) * h;
     if (sx < -40 || sx > w + 40 || sy < -40 || sy > h + 40) {
-      this.barEl.classList.add('hidden');
+      hideBar();
       return;
     }
-    this.barEl.classList.remove('hidden');
-    this.barEl.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0)`;
-    this.barFill.style.width = `${Math.max(0, (this.hp / this.maxHp) * 100)}%`;
+    if (this._barHidden) {
+      this._barHidden = false;
+      this.barEl.classList.remove('hidden');
+    }
+    const tf = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0)`;
+    if (tf !== this._barTransform) {
+      this._barTransform = tf;
+      this.barEl.style.transform = tf;
+    }
+    const pct = `${Math.max(0, Math.round((this.hp / this.maxHp) * 100))}%`;
+    if (pct !== this._barWidth) {
+      this._barWidth = pct;
+      this.barFill.style.width = pct;
+    }
   }
 
   destroy() {
@@ -1476,11 +1545,12 @@ class Raider {
  * Manages wave-based Raiders, Shield Guardians, Mini-Bosses, enemy projectiles, and The Void King Boss.
  */
 export class EnemyManager {
-  constructor(scene, vfx, world, barContainer) {
+  constructor(scene, vfx, world, barContainer, isMobile = false) {
     this.scene = scene;
     this.vfx = vfx;
     this.world = world;
     this.barContainer = barContainer;
+    this.isMobile = Boolean(isMobile);
 
     this.enemies = [];
     this.voidKing = null;
@@ -1488,11 +1558,43 @@ export class EnemyManager {
     this.enemyBolts = [];
     this.fireOrbs = [];
 
-    this.boltGeo = new THREE.CylinderGeometry(0.05, 0.05, 0.9, 6);
+    this.boltGeo = new THREE.CylinderGeometry(0.05, 0.05, 0.9, 5);
     this.boltGeo.rotateX(Math.PI / 2);
     this.boltMat = new THREE.MeshBasicMaterial({ color: 0xff3b52 });
-    this.fireOrbGeo = new THREE.SphereGeometry(0.28, 10, 8);
+    this.fireOrbGeo = new THREE.SphereGeometry(0.28, 7, 5);
     this.fireOrbMat = new THREE.MeshBasicMaterial({ color: 0xff5518 });
+
+    // Fixed Object Pool for Enemy Crossbow Bolts (20 slots)
+    this.boltPool = [];
+    for (let i = 0; i < 20; i++) {
+      const mesh = new THREE.Mesh(this.boltGeo, this.boltMat);
+      mesh.visible = false;
+      scene.add(mesh);
+      this.boltPool.push({
+        mesh,
+        pos: new THREE.Vector3(),
+        origin: new THREE.Vector3(),
+        vel: new THREE.Vector3(),
+        life: 0,
+        active: false
+      });
+    }
+
+    // Fixed Object Pool for Marksman Fire Orbs (8 slots)
+    this.fireOrbPool = [];
+    for (let i = 0; i < 8; i++) {
+      const mesh = new THREE.Mesh(this.fireOrbGeo, this.fireOrbMat);
+      mesh.visible = false;
+      scene.add(mesh);
+      this.fireOrbPool.push({
+        mesh,
+        start: new THREE.Vector3(),
+        target: new THREE.Vector3(),
+        timer: 0,
+        delay: 1.0,
+        active: false
+      });
+    }
   }
 
   clear() {
@@ -1503,10 +1605,16 @@ export class EnemyManager {
       this.voidKing = null;
     }
     this.voidKingSpawned = false;
-    for (const b of this.enemyBolts) this.scene.remove(b.mesh);
-    this.enemyBolts = [];
-    for (const o of this.fireOrbs) this.scene.remove(o.mesh);
-    this.fireOrbs = [];
+    for (const b of this.enemyBolts) {
+      b.active = false;
+      b.mesh.visible = false;
+    }
+    this.enemyBolts.length = 0;
+    for (const o of this.fireOrbs) {
+      o.active = false;
+      o.mesh.visible = false;
+    }
+    this.fireOrbs.length = 0;
   }
 
   _pickWaveSpawn(playerPos, index, total) {
@@ -1543,12 +1651,12 @@ export class EnemyManager {
       4: ['blade', 'blade', 'blade', 'shield', 'shield', 'shield', 'marksman', 'marksman', 'miniboss']
     };
 
-    if (waveNum >= 5) {
+      if (waveNum >= 5) {
       const bossPos = this._pickWaveSpawn(playerPos, 0, 3);
       this.spawnVoidKing(bossPos, audio);
       for (let i = 1; i <= 2; i++) {
         const sp = this._pickWaveSpawn(playerPos, i, 3);
-        this.enemies.push(new Raider(this.scene, this.vfx, this.world, this.barContainer, 'blade', sp, i));
+        this.enemies.push(new Raider(this.scene, this.vfx, this.world, this.barContainer, 'blade', sp, i, null, 1, this.isMobile));
       }
       return;
     }
@@ -1558,7 +1666,7 @@ export class EnemyManager {
       const pos = this._pickWaveSpawn(playerPos, idx, list.length);
       const customName = type === 'miniboss' ? (waveNum >= 4 ? 'OBSIDIAN WARLORD' : 'IRON JUGGERNAUT') : null;
       const hpScale = type === 'miniboss' && waveNum >= 4 ? 1.24 : 1.0;
-      const raider = new Raider(this.scene, this.vfx, this.world, this.barContainer, type, pos, idx, customName, hpScale);
+      const raider = new Raider(this.scene, this.vfx, this.world, this.barContainer, type, pos, idx, customName, hpScale, this.isMobile);
       this.enemies.push(raider);
       this.vfx.spawnRing(pos, {
         color: type === 'miniboss' ? 0xff9f1c : 0x28f5ff,
@@ -1586,7 +1694,7 @@ export class EnemyManager {
       return;
     }
     const bossIdx = stageNum - 1;
-    const boss = new Raider(this.scene, this.vfx, this.world, this.barContainer, 'regionboss', pos, bossIdx, null, stageNum === 2 ? 1.15 : 1.0);
+    const boss = new Raider(this.scene, this.vfx, this.world, this.barContainer, 'regionboss', pos, bossIdx, null, stageNum === 2 ? 1.15 : 1.0, this.isMobile);
     this.enemies.push(boss);
     this.vfx.spawnRing(pos, { color: bossIdx === 1 ? 0x28f5ff : 0xffa62b, startScale: 0.8, endScale: 6.5, duration: 0.7 });
     audio?.playBossRedWarning?.();
@@ -1616,7 +1724,7 @@ export class EnemyManager {
       const pos = sp.pos ? sp.pos : sp;
       const type = sp.type || (i % 3 === 0 ? 'blade' : 'marksman');
       if (typeof pos.x === 'number' && typeof pos.z === 'number') {
-        const raider = new Raider(this.scene, this.vfx, this.world, this.barContainer, type, pos, i);
+        const raider = new Raider(this.scene, this.vfx, this.world, this.barContainer, type, pos, i, null, 1, this.isMobile);
         this.enemies.push(raider);
       }
     });
@@ -1627,7 +1735,7 @@ export class EnemyManager {
     this.voidKingSpawned = true;
     const spawnPos = pos ? pos.clone() : new THREE.Vector3(0, 0, -10);
     spawnPos.y = 0;
-    this.voidKing = new VoidKingBoss(this.scene, this.vfx, spawnPos, { hp: 0.72, dmg: 0.85 }, 0);
+    this.voidKing = new VoidKingBoss(this.scene, this.vfx, spawnPos, { hp: 0.72, dmg: 0.85 }, 0, this.isMobile);
     this.enemies.push(this.voidKing);
     this.vfx.spawnRing(spawnPos, { color: 0xc84dff, startScale: 1.0, endScale: 10, duration: 0.8 });
     audio?.playBossRedWarning?.();
@@ -1646,7 +1754,8 @@ export class EnemyManager {
       spawnPos,
       1,
       '🎯 BOUNTY WARLORD',
-      0.85
+      0.85,
+      this.isMobile
     );
     warlord.isBounty = true;
 
@@ -1703,42 +1812,42 @@ export class EnemyManager {
   }
 
   _spawnEnemyBolt(shooter, targetPos) {
-    const start = new THREE.Vector3(
+    const slot = this.boltPool.find((b) => !b.active) || this.boltPool[0];
+    slot.pos.set(
       shooter.position.x - Math.sin(shooter.yaw) * 0.75,
       1.35,
       shooter.position.z - Math.cos(shooter.yaw) * 0.75
     );
-    const dir = new THREE.Vector3(
-      targetPos.x + (Math.random() - 0.5) * 1.1 - start.x,
-      1.15 - start.y,
-      targetPos.z + (Math.random() - 0.5) * 1.1 - start.z
+    slot.origin.copy(shooter.position);
+    _enDir.set(
+      targetPos.x + (Math.random() - 0.5) * 1.1 - slot.pos.x,
+      1.15 - slot.pos.y,
+      targetPos.z + (Math.random() - 0.5) * 1.1 - slot.pos.z
     ).normalize();
 
-    const mesh = new THREE.Mesh(this.boltGeo, this.boltMat);
-    mesh.position.copy(start);
-    mesh.lookAt(start.clone().add(dir));
-    this.scene.add(mesh);
-    this.enemyBolts.push({
-      mesh,
-      pos: start,
-      origin: shooter.position.clone(),
-      vel: dir.multiplyScalar(27),
-      life: 1.7
-    });
+    slot.mesh.position.copy(slot.pos);
+    slot.mesh.lookAt(_enTmpA.copy(slot.pos).add(_enDir));
+    slot.vel.copy(_enDir).multiplyScalar(27);
+    slot.life = 1.7;
+    slot.mesh.visible = true;
+    if (!slot.active) {
+      slot.active = true;
+      this.enemyBolts.push(slot);
+    }
   }
 
   _spawnFireOrb(shooter, targetPos) {
-    const start = new THREE.Vector3(shooter.position.x, 1.65, shooter.position.z);
-    const mesh = new THREE.Mesh(this.fireOrbGeo, this.fireOrbMat);
-    mesh.position.copy(start);
-    this.scene.add(mesh);
-    this.fireOrbs.push({
-      mesh,
-      start,
-      target: targetPos.clone(),
-      timer: 0,
-      delay: 1.0
-    });
+    const slot = this.fireOrbPool.find((o) => !o.active) || this.fireOrbPool[0];
+    slot.start.set(shooter.position.x, 1.65, shooter.position.z);
+    slot.target.copy(targetPos);
+    slot.timer = 0;
+    slot.delay = 1.0;
+    slot.mesh.position.copy(slot.start);
+    slot.mesh.visible = true;
+    if (!slot.active) {
+      slot.active = true;
+      this.fireOrbs.push(slot);
+    }
   }
 
   update(dt, elapsed, player, callbacks) {
@@ -1839,12 +1948,13 @@ export class EnemyManager {
       orb.mesh.rotation.y += 8 * dt;
       if (orb.timer >= orb.delay) {
         this.vfx.spawnRing(orb.target, { color: 0xff3b1f, startScale: 0.5, endScale: 3.2, duration: 0.35 });
-        this.vfx.spawnBurst(orb.target.clone().add(new THREE.Vector3(0, 0.4, 0)), 14, 'orange', 7.0);
+        this.vfx.spawnBurst(_enTmpA.set(orb.target.x, orb.target.y + 0.4, orb.target.z), 14, 'orange', 7.0);
         callbacks?.audio?.playExplosion?.();
         if (player.isAlive() && Math.hypot(player.position.x - orb.target.x, player.position.z - orb.target.z) <= 3.1) {
           player.receiveDamage(11, callbacks, orb.target);
         }
-        this.scene.remove(orb.mesh);
+        orb.active = false;
+        orb.mesh.visible = false;
         this.fireOrbs.splice(i, 1);
       }
     }
@@ -1871,7 +1981,8 @@ export class EnemyManager {
       }
 
       if (remove) {
-        this.scene.remove(b.mesh);
+        b.active = false;
+        b.mesh.visible = false;
         this.enemyBolts.splice(i, 1);
       }
     }

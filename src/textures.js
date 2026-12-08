@@ -1,6 +1,13 @@
 import * as THREE from 'three';
 
 const _cache = {};
+const _isMobTex =
+  typeof window !== 'undefined' &&
+  (/Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+    Boolean(window.matchMedia?.('(pointer: coarse)')?.matches) ||
+    window.innerWidth <= 820);
+const _TEX_SIZE = _isMobTex ? 128 : 256;
+const _DETAIL_MUL = _isMobTex ? 0.35 : 1;
 
 function makeCanvas(size = 256) {
   const c = document.createElement('canvas');
@@ -31,7 +38,7 @@ function finalizeTexture(canvas, isColor = true, repeat = 1) {
  */
 export function getSkinMaps() {
   if (_cache.skin) return _cache.skin;
-  const size = 256;
+  const size = _TEX_SIZE;
   const alb = makeCanvas(size);
   const bmp = makeCanvas(size);
   const rgh = makeCanvas(size);
@@ -45,7 +52,8 @@ export function getSkinMaps() {
   rgh.ctx.fillRect(0, 0, size, size);
 
   // Subtle subsurface warmth blotches
-  for (let i = 0; i < 65; i++) {
+  const blotches = Math.round(65 * _DETAIL_MUL);
+  for (let i = 0; i < blotches; i++) {
     const x = Math.random() * size;
     const y = Math.random() * size;
     const rad = 12 + Math.random() * 24;
@@ -57,7 +65,8 @@ export function getSkinMaps() {
   }
 
   // Fine organic skin pores
-  for (let i = 0; i < 4800; i++) {
+  const pores = Math.round(4800 * _DETAIL_MUL);
+  for (let i = 0; i < pores; i++) {
     const x = Math.random() * size;
     const y = Math.random() * size;
     const dark = Math.random() < 0.5;
@@ -79,7 +88,7 @@ export function getSkinMaps() {
 
 export function getMetalMaps() {
   if (_cache.metal) return _cache.metal;
-  const size = 256;
+  const size = _TEX_SIZE;
   const alb = makeCanvas(size);
   const bmp = makeCanvas(size);
   const rgh = makeCanvas(size);
@@ -92,7 +101,8 @@ export function getMetalMaps() {
   rgh.ctx.fillRect(0, 0, size, size);
 
   // Anisotropic brushed metal strokes
-  for (let i = 0; i < 1600; i++) {
+  const strokes = Math.round(1600 * _DETAIL_MUL);
+  for (let i = 0; i < strokes; i++) {
     const x = Math.random() * size;
     const y = Math.random() * size;
     const len = 18 + Math.random() * 54;
@@ -147,7 +157,7 @@ export function getMetalMaps() {
 
 export function getLeatherMaps() {
   if (_cache.leather) return _cache.leather;
-  const size = 256;
+  const size = _TEX_SIZE;
   const alb = makeCanvas(size);
   const bmp = makeCanvas(size);
   const rgh = makeCanvas(size);
@@ -160,7 +170,8 @@ export function getLeatherMaps() {
   rgh.ctx.fillRect(0, 0, size, size);
 
   // Organic pebble leather cells
-  for (let i = 0; i < 2400; i++) {
+  const cells = Math.round(2400 * _DETAIL_MUL);
+  for (let i = 0; i < cells; i++) {
     const x = Math.random() * size;
     const y = Math.random() * size;
     const r = 1.8 + Math.random() * 3.4;
@@ -204,7 +215,7 @@ export function getLeatherMaps() {
 
 export function getFabricMaps() {
   if (_cache.fabric) return _cache.fabric;
-  const size = 256;
+  const size = _TEX_SIZE;
   const alb = makeCanvas(size);
   const bmp = makeCanvas(size);
 
@@ -247,7 +258,7 @@ export function getFabricMaps() {
 
 export function getFurMaps() {
   if (_cache.fur) return _cache.fur;
-  const size = 256;
+  const size = _TEX_SIZE;
   const alb = makeCanvas(size);
   const bmp = makeCanvas(size);
 
@@ -256,7 +267,8 @@ export function getFurMaps() {
   bmp.ctx.fillStyle = '#707070';
   bmp.ctx.fillRect(0, 0, size, size);
 
-  for (let i = 0; i < 2200; i++) {
+  const strands = Math.round(2200 * _DETAIL_MUL);
+  for (let i = 0; i < strands; i++) {
     const x = Math.random() * size;
     const y = Math.random() * size;
     const len = 10 + Math.random() * 18;
@@ -286,7 +298,7 @@ export function getFurMaps() {
 
 export function getObsidianMaps() {
   if (_cache.obsidian) return _cache.obsidian;
-  const size = 256;
+  const size = _TEX_SIZE;
   const alb = makeCanvas(size);
   const bmp = makeCanvas(size);
   const rgh = makeCanvas(size);
@@ -330,7 +342,7 @@ export function getObsidianMaps() {
 
 export function getPantherFurMaps() {
   if (_cache.panther) return _cache.panther;
-  const size = 256;
+  const size = _TEX_SIZE;
   const alb = makeCanvas(size);
   const bmp = makeCanvas(size);
 
@@ -339,7 +351,8 @@ export function getPantherFurMaps() {
   bmp.ctx.fillStyle = '#757575';
   bmp.ctx.fillRect(0, 0, size, size);
 
-  for (let i = 0; i < 2000; i++) {
+  const hairs = Math.round(2000 * _DETAIL_MUL);
+  for (let i = 0; i < hairs; i++) {
     const x = Math.random() * size;
     const y = Math.random() * size;
     const len = 8 + Math.random() * 14;
@@ -434,7 +447,7 @@ export function buildSunlitEnvTexture(renderer) {
   pmrem.compileEquirectangularShader();
 
   const envScene = new THREE.Scene();
-  const skyGeo = new THREE.SphereGeometry(20, 24, 16);
+  const skyGeo = new THREE.SphereGeometry(20, 12, 8);
   const pos = skyGeo.attributes.position;
   const cols = new Float32Array(pos.count * 3);
   const cZenith = new THREE.Color(0x4aa8ff);

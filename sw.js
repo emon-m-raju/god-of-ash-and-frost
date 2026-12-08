@@ -1,4 +1,4 @@
-const CACHE_NAME = 'last-guardian-v2';
+const CACHE_NAME = 'last-guardian-v3';
 const CORE_ASSETS = [
   './',
   './index.html',

@@ -1,15 +1,19 @@
 import * as THREE from 'three';
 
 const _proj = new THREE.Vector3();
+const _vTmp = new THREE.Vector3();
 
 /**
  * High-FPS pooled particle bursts, expanding shockwaves, weapon slash arcs,
  * and 3D->2D floating combat callouts.
  */
 export class VFXManager {
-  constructor(scene, overlayEl) {
+  constructor(scene, overlayEl, isMobile = false) {
     this.scene = scene;
     this.overlayEl = overlayEl;
+    this.isMobile = Boolean(isMobile);
+    this.viewW = typeof window !== 'undefined' ? window.innerWidth : 1280;
+    this.viewH = typeof window !== 'undefined' ? window.innerHeight : 720;
 
     // Shared particle geometries & materials (no per-hit allocations)
     const shardGeo = new THREE.OctahedronGeometry(0.11, 0);
@@ -26,7 +30,7 @@ export class VFXManager {
     };
 
     this.particles = [];
-    const maxParticles = 140;
+    const maxParticles = 70;
     for (let i = 0; i < maxParticles; i++) {
       const mesh = new THREE.Mesh(shardGeo, this.particleMats.gold);
       mesh.visible = false;
@@ -45,10 +49,10 @@ export class VFXManager {
     }
     this.particleCursor = 0;
     this.fast = false;
-    this.particleLimit = this.particles.length;
+    this.particleLimit = this.isMobile ? 35 : 70;
 
     // Pooled expanding shockwave rings
-    const ringGeo = new THREE.RingGeometry(0.45, 0.72, 24);
+    const ringGeo = new THREE.RingGeometry(0.45, 0.72, 16);
     ringGeo.rotateX(-Math.PI / 2);
     this.rings = [];
     for (let i = 0; i < 16; i++) {
@@ -100,9 +104,9 @@ export class VFXManager {
 
     // Pooled 0.65s Enemy Telegraph Ground Warning Rings (filling inner disc + outer rim)
     this.warnings = [];
-    const warnOuterGeo = new THREE.RingGeometry(0.92, 1.0, 28);
+    const warnOuterGeo = new THREE.RingGeometry(0.92, 1.0, 18);
     warnOuterGeo.rotateX(-Math.PI / 2);
-    const warnFillGeo = new THREE.CircleGeometry(1.0, 28);
+    const warnFillGeo = new THREE.CircleGeometry(1.0, 18);
     warnFillGeo.rotateX(-Math.PI / 2);
     for (let i = 0; i < 8; i++) {
       const outerMat = new THREE.MeshBasicMaterial({
@@ -192,7 +196,7 @@ export class VFXManager {
 
     // Pooled DOM floating combat text
     this.callouts = [];
-    for (let i = 0; i < 24; i++) {
+    for (let i = 0; i < 20; i++) {
       const el = document.createElement('div');
       el.className = 'combat-callout hidden';
       overlayEl.appendChild(el);
@@ -202,21 +206,29 @@ export class VFXManager {
         life: 0,
         maxLife: 0.75,
         worldPos: new THREE.Vector3(),
-        riseSpeed: 1.5
+        riseSpeed: 1.5,
+        lastOp: ''
       });
     }
     this.calloutCursor = 0;
   }
 
+  setViewportSize(w, h) {
+    this.viewW = Math.max(1, w);
+    this.viewH = Math.max(1, h);
+  }
+
   setQuality(fast) {
     this.fast = Boolean(fast);
-    this.particleLimit = this.fast ? 56 : this.particles.length;
+    const cap = this.isMobile ? 35 : 70;
+    this.particleLimit = this.fast ? Math.max(20, Math.floor(cap * 0.65)) : cap;
     if (this.particleCursor >= this.particleLimit) this.particleCursor = 0;
   }
 
   setParticleScale(scale = 1.0) {
+    const cap = this.isMobile ? 35 : 70;
     const s = Math.max(0.35, Math.min(1.0, scale));
-    this.particleLimit = Math.max(40, Math.floor(this.particles.length * s));
+    this.particleLimit = Math.max(20, Math.min(cap, Math.floor(cap * s)));
     if (this.particleCursor >= this.particleLimit) this.particleCursor = 0;
   }
 
@@ -224,13 +236,12 @@ export class VFXManager {
     const kinds = ['gold', 'cyan', 'crimson', 'amethyst', 'frost'];
     for (let i = 0; i < count; i++) {
       const kind = kinds[i % kinds.length];
-      this.spawnBurst(
-        pos.clone().add(new THREE.Vector3((Math.random() - 0.5) * 4.5, Math.random() * 2.5, (Math.random() - 0.5) * 4.5)),
-        1,
-        kind,
-        5.8,
-        5.5
+      _vTmp.set(
+        pos.x + (Math.random() - 0.5) * 4.5,
+        pos.y + Math.random() * 2.5,
+        pos.z + (Math.random() - 0.5) * 4.5
       );
+      this.spawnBurst(_vTmp, 1, kind, 5.8, 5.5);
     }
   }
 
@@ -378,6 +389,7 @@ export class VFXManager {
 
     c.el.textContent = text;
     c.el.className = `combat-callout ${styleClass}`;
+    c.lastOp = '1.00';
     c.el.style.opacity = '1';
   }
 
@@ -495,9 +507,9 @@ export class VFXManager {
       arc.mat.opacity = 1 - arc.life / arc.maxLife;
     }
 
-    // Update projected 2D callouts
-    const w = window.innerWidth;
-    const h = window.innerHeight;
+    // Update projected 2D callouts (GPU translate3d - zero layout reflows)
+    const w = this.viewW;
+    const h = this.viewH;
     for (let i = 0; i < this.callouts.length; i++) {
       const c = this.callouts[i];
       if (!c.active) continue;
@@ -510,15 +522,20 @@ export class VFXManager {
       c.worldPos.y += c.riseSpeed * dt;
       _proj.copy(c.worldPos).project(camera);
       if (_proj.z > 1) {
-        c.el.style.opacity = '0';
+        if (c.lastOp !== '0') {
+          c.lastOp = '0';
+          c.el.style.opacity = '0';
+        }
         continue;
       }
-      const sx = (_proj.x * 0.5 + 0.5) * w;
-      const sy = (-_proj.y * 0.5 + 0.5) * h;
-      const alpha = Math.min(1, (1 - c.life / c.maxLife) * 1.6);
-      c.el.style.left = `${sx}px`;
-      c.el.style.top = `${sy}px`;
-      c.el.style.opacity = String(alpha);
+      const sx = ((_proj.x * 0.5 + 0.5) * w).toFixed(1);
+      const sy = ((-_proj.y * 0.5 + 0.5) * h).toFixed(1);
+      const op = Math.min(1, (1 - c.life / c.maxLife) * 1.6).toFixed(2);
+      c.el.style.transform = `translate3d(${sx}px, ${sy}px, 0) translate(-50%, -50%)`;
+      if (op !== c.lastOp) {
+        c.lastOp = op;
+        c.el.style.opacity = op;
+      }
     }
   }
 
